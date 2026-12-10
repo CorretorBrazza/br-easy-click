@@ -27,6 +27,7 @@ import com.breasyclick.R
 import com.breasyclick.engine.RunState
 import com.breasyclick.engine.StartResult
 import com.breasyclick.model.Action
+import com.breasyclick.model.Condition
 import com.breasyclick.model.Macro
 import com.breasyclick.model.RepeatPolicy
 import com.breasyclick.model.Step
@@ -178,7 +179,7 @@ class OverlayService : Service() {
         val trigger = macro.startTrigger
         if (trigger is Trigger.OnTextAppear) {
             engine.arm(macro)
-            toast("Aguardando texto: ${trigger.query.text}")
+            toast("Aguardando texto: ${trigger.query.value}")
             return
         }
 
@@ -228,6 +229,7 @@ class OverlayService : Service() {
             steps.add(
                 Step(
                     id = "marker_${stepNum++}",
+                    condition = Condition.None,
                     action = action,
                     postDelayMs = 400L
                 )
@@ -258,7 +260,7 @@ class OverlayService : Service() {
             this.y = y2
         }
         val endMarker = Marker(endView, x1, y2, isSwipeEnd = true)
-        endView.setOnTouchListener(MarkerTouchListener(endMarker, endParams))
+        endView.setOnTouchListener(MarkerTouchListener(endMarker, endParams, sizePx))
         wm.addView(endView, endParams)
 
         val startView = createMarkerView("${stepLabel}A")
@@ -268,7 +270,7 @@ class OverlayService : Service() {
             this.y = y1
         }
         val startMarker = Marker(startView, x1, y1, pairEnd = endMarker)
-        startView.setOnTouchListener(MarkerTouchListener(startMarker, startParams))
+        startView.setOnTouchListener(MarkerTouchListener(startMarker, startParams, sizePx))
         wm.addView(startView, startParams)
 
         markers.add(startMarker)
@@ -281,7 +283,7 @@ class OverlayService : Service() {
         textSize = 14f
         setTextColor(0xFFFFFFFF.toInt())
         gravity = Gravity.CENTER
-        setBackgroundResource(R.drawable.bg_overlay_marker)
+        setBackgroundResource(R.drawable.bg_marker)
     }
 
     private fun addMarkerAtCenter() {
