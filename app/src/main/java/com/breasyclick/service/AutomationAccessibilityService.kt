@@ -86,6 +86,27 @@ class AutomationAccessibilityService : AccessibilityService(), AutomationBridge 
         }
     }
 
+    override fun captureScreenTexts(): List<String> {
+        val root = rootInActiveWindow ?: return emptyList()
+        return try {
+            if (root.packageName?.toString() == packageName) return emptyList()
+            val out = LinkedHashSet<String>()
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            while (queue.isNotEmpty() && out.size < 60) {
+                val node = queue.removeFirst()
+                node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+                node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { queue.add(it) }
+                }
+            }
+            out.toList()
+        } finally {
+            recycleIfNeeded(root)
+        }
+    }
+
         override suspend fun dispatchTap(xPx: Int, yPx: Int, pressMs: Long): GestureResult {
         if (AdGate.playing) return GestureResult.Failed("anuncio em exibicao")
         val (x, y) = clampToScreen(xPx, yPx)

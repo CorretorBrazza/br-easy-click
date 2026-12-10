@@ -35,6 +35,15 @@
         android:tint="@android:color/white" />
 
     <ImageButton
+        android:id="@+id/btnCaptureText"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@android:color/transparent"
+        android:contentDescription="Capturar texto para clicar"
+        android:src="@android:drawable/ic_menu_search"
+        android:tint="@android:color/white" />
+
+    <ImageButton
         android:id="@+id/btnToggleVisibility"
         android:layout_width="40dp"
         android:layout_height="40dp"

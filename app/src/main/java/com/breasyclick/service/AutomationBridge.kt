@@ -29,6 +29,9 @@ interface AutomationBridge {
     /** Busca nós por TextQuery. NÃO retorna AccessibilityNodeInfo. */
     fun findNodes(query: TextQuery): List<NodeHit>
 
+    /** Captura textos visíveis na janela ativa (excluindo o próprio app). */
+    fun captureScreenTexts(): List<String>
+
     /** Gestos são assíncronos no Android; API deve ser suspend. */
     suspend fun dispatchTap(xPx: Int, yPx: Int, pressMs: Long): GestureResult
     suspend fun dispatchSwipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): GestureResult

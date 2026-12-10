@@ -70,7 +70,8 @@ class OverlayService : Service() {
         val pairEnd: Marker? = null,
         val isSwipeEnd: Boolean = false,
         var postDelayMs: Long = 400L,
-        var durationMs: Long = 50L
+        var durationMs: Long = 50L,
+        var tapText: String? = null
     )
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -123,6 +124,7 @@ class OverlayService : Service() {
         val playStop = view.findViewById<ImageButton>(R.id.btnPlayStop)
         val addPoint = view.findViewById<ImageButton>(R.id.btnAddPoint)
         val addSwipe = view.findViewById<ImageButton>(R.id.btnAddSwipe)
+        val captureText = view.findViewById<ImageButton>(R.id.btnCaptureText)
         val toggleVisibility = view.findViewById<ImageButton>(R.id.btnToggleVisibility)
         val saveMacro = view.findViewById<ImageButton>(R.id.btnSaveMacro)
         val close = view.findViewById<ImageButton>(R.id.btnClose)
@@ -141,6 +143,11 @@ class OverlayService : Service() {
             target = view,
             params = params,
             onTap = { addSwipeAtCenter() }
+        ))
+        captureText.setOnTouchListener(TapOrDragTouchListener(
+            target = view,
+            params = params,
+            onTap = { showCaptureTextDialog() }
         ))
         toggleVisibility.setOnTouchListener(TapOrDragTouchListener(
             target = view,
@@ -220,6 +227,19 @@ class OverlayService : Service() {
         var stepNum = 1
         for (marker in markers) {
             if (marker.isSwipeEnd) continue
+            val textQueryVal = marker.tapText
+            if (textQueryVal != null) {
+                val q = com.breasyclick.model.TextQuery(textQueryVal)
+                steps.add(
+                    Step(
+                        id = "marker_${stepNum++}",
+                        condition = Condition.TextAppear(q),
+                        action = Action.TapNode(q, pressMs = marker.durationMs.coerceAtLeast(50L)),
+                        postDelayMs = marker.postDelayMs
+                    )
+                )
+                continue
+            }
             val centerX = marker.xPx + marker.view.width / 2f
             val centerY = marker.yPx + marker.view.height / 2f
             val end = marker.pairEnd
@@ -409,6 +429,73 @@ class OverlayService : Service() {
             .create()
         dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         dialog.show()
+    }
+
+    private fun showCaptureTextDialog() {
+        val bridge = BridgeRegistry.current
+        if (bridge == null || !BridgeRegistry.isConnected.value) {
+            toast("Serviço de acessibilidade não conectado")
+            return
+        }
+        val captured = bridge.captureScreenTexts()
+        val input = EditText(this).apply {
+            hint = "Digite ou escolha um texto da tela"
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFFAAAAAA.toInt())
+        }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+            addView(input)
+        }
+        val builder = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Capturar texto para clicar")
+            .setView(layout)
+            .setPositiveButton("Adicionar") { _, _ ->
+                val text = input.text.toString().trim()
+                if (text.isEmpty()) {
+                    toast("Informe um texto")
+                } else {
+                    addTextMarker(text)
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+        if (captured.isNotEmpty()) {
+            builder.setItems(captured.toTypedArray()) { _, which ->
+                addTextMarker(captured[which])
+            }
+        } else {
+            toast("Nenhum texto capturado; digite manualmente")
+        }
+        val dialog = builder.create()
+        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        dialog.show()
+    }
+
+    private fun addTextMarker(text: String) {
+        val label = "T${markers.size + 1}: ${text.take(10)}"
+        val markerView = createMarkerView(label)
+        val dm = resources.displayMetrics
+        val x = dm.widthPixels / 2 - 48
+        val y = (dm.heightPixels / 2 - 48) + (markers.size * 24)
+        val lp = overlayParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            this.x = x
+            this.y = y
+        }
+        val marker = Marker(view = markerView, xPx = x, yPx = y, tapText = text)
+        markerView.setOnTouchListener(TapOrDragTouchListener(
+            target = markerView,
+            params = lp,
+            onMove = { nx, ny -> marker.xPx = nx; marker.yPx = ny },
+            onTap = { showMarkerConfigDialog(marker) }
+        ))
+        markers.add(marker)
+        wm.addView(markerView, lp)
+        toast("Texto adicionado: $text")
     }
 
     private fun showSaveMacroDialog() {
