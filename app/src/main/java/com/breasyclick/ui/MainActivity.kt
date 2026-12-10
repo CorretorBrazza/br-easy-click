@@ -55,7 +55,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnNewMacro).setOnClickListener {
-            startActivity(Intent(this, MacroEditorActivity::class.java))
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "Conceda a permissão de sobreposição primeiro.", Toast.LENGTH_SHORT).show()
+                startActivity(Intent(this, PermissionOnboardingActivity::class.java))
+                return@setOnClickListener
+            }
+            container.prefsStore.setSelectedMacroId(null)
+            OverlayService.start(this)
+            moveTaskToBack(true)
         }
 
         findViewById<Button>(R.id.btnStartOverlay).setOnClickListener {
@@ -121,9 +128,15 @@ class MainActivity : AppCompatActivity() {
                 text = label
                 setOnClickListener { onClick() }
             }
-            actions.addView(btn("Selecionar") {
+            actions.addView(btn("Usar no Flutuante") {
+                if (!Settings.canDrawOverlays(this)) {
+                    Toast.makeText(this, "Conceda a permissão de sobreposição primeiro.", Toast.LENGTH_SHORT).show()
+                    startActivity(Intent(this, PermissionOnboardingActivity::class.java))
+                    return@btn
+                }
                 container.prefsStore.setSelectedMacroId(macro.id)
-                refreshStatus()
+                OverlayService.start(this)
+                moveTaskToBack(true)
             })
             actions.addView(btn("Editar") {
                 startActivity(Intent(this, MacroEditorActivity::class.java).putExtra(MacroEditorActivity.EXTRA_MACRO_ID, macro.id))

@@ -35,12 +35,21 @@
         android:tint="@android:color/white" />
 
     <ImageButton
-        android:id="@+id/btnRemovePoint"
+        android:id="@+id/btnToggleVisibility"
         android:layout_width="40dp"
         android:layout_height="40dp"
         android:background="@android:color/transparent"
-        android:contentDescription="Remover ponto"
-        android:src="@android:drawable/ic_menu_delete"
+        android:contentDescription="Esconder/mostrar pontos"
+        android:src="@android:drawable/ic_menu_view"
+        android:tint="@android:color/white" />
+
+    <ImageButton
+        android:id="@+id/btnSaveMacro"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@android:color/transparent"
+        android:contentDescription="Salvar macro"
+        android:src="@android:drawable/ic_menu_save"
         android:tint="@android:color/white" />
 
     <ImageButton

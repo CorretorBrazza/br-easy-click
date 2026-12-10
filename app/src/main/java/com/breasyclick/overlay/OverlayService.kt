@@ -1,7 +1,10 @@
 package com.breasyclick.overlay
 
+import android.app.AlertDialog
 import android.app.Notification
+import android.app.AlertDialog
 import android.app.NotificationChannel
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -17,8 +20,12 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -56,13 +63,16 @@ class OverlayService : Service() {
     private var stateJob: Job? = null
 
     private var captureMode: Boolean = false
+    private var markersVisible: Boolean = true
 
     private data class Marker(
         val view: TextView,
         var xPx: Int,
         var yPx: Int,
         val pairEnd: Marker? = null,
-        val isSwipeEnd: Boolean = false
+        val isSwipeEnd: Boolean = false,
+        var postDelayMs: Long = 400L,
+        var durationMs: Long = 50L
     )
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -115,7 +125,8 @@ class OverlayService : Service() {
         val playStop = view.findViewById<ImageButton>(R.id.btnPlayStop)
         val addPoint = view.findViewById<ImageButton>(R.id.btnAddPoint)
         val addSwipe = view.findViewById<ImageButton>(R.id.btnAddSwipe)
-        val removePoint = view.findViewById<ImageButton>(R.id.btnRemovePoint)
+        val toggleVisibility = view.findViewById<ImageButton>(R.id.btnToggleVisibility)
+        val saveMacro = view.findViewById<ImageButton>(R.id.btnSaveMacro)
         val close = view.findViewById<ImageButton>(R.id.btnClose)
 
         playStop.setOnTouchListener(TapOrDragTouchListener(
@@ -133,10 +144,15 @@ class OverlayService : Service() {
             params = params,
             onTap = { addSwipeAtCenter() }
         ))
-        removePoint.setOnTouchListener(TapOrDragTouchListener(
+        toggleVisibility.setOnTouchListener(TapOrDragTouchListener(
             target = view,
             params = params,
-            onTap = { removeLastMarker() }
+            onTap = { toggleMarkersVisibility() }
+        ))
+        saveMacro.setOnTouchListener(TapOrDragTouchListener(
+            target = view,
+            params = params,
+            onTap = { showSaveMacroDialog() }
         ))
         close.setOnTouchListener(TapOrDragTouchListener(
             target = view,
@@ -217,13 +233,13 @@ class OverlayService : Service() {
                     y1Pct = (centerY / h).coerceIn(0f, 1f),
                     x2Pct = (endX / w).coerceIn(0f, 1f),
                     y2Pct = (endY / h).coerceIn(0f, 1f),
-                    durationMs = 300L
+                    durationMs = marker.durationMs.coerceAtLeast(300L)
                 )
             } else {
                 Action.TapPoint(
                     xPct = (centerX / w).coerceIn(0f, 1f),
                     yPct = (centerY / h).coerceIn(0f, 1f),
-                    pressMs = 50L
+                    pressMs = marker.durationMs.coerceAtLeast(50L)
                 )
             }
             steps.add(
@@ -231,7 +247,7 @@ class OverlayService : Service() {
                     id = "marker_${stepNum++}",
                     condition = Condition.None,
                     action = action,
-                    postDelayMs = 400L
+                    postDelayMs = marker.postDelayMs
                 )
             )
         }
@@ -329,6 +345,124 @@ class OverlayService : Service() {
     private fun removeMarkers() {
         markers.forEach { runCatching { wm.removeView(it.view) } }
         markers.clear()
+    }
+
+    private fun toggleMarkersVisibility() {
+        if (markers.isEmpty()) {
+            toast("Nenhum ponto na tela.")
+            return
+        }
+        markersVisible = !markersVisible
+        val vis = if (markersVisible) View.VISIBLE else View.GONE
+        markers.forEach { it.view.visibility = vis }
+        toast(if (markersVisible) "Pontos visíveis" else "Pontos ocultos")
+    }
+
+    private fun showMarkerOptionsDialog(marker: Marker) {
+        val target = if (marker.isSwipeEnd) markers.firstOrNull { it.pairEnd == marker } ?: marker else marker
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        val delayInput = EditText(this).apply {
+            hint = "Atraso após passo (ms)"
+            setText(target.postDelayMs.toString())
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val durInput = EditText(this).apply {
+            hint = if (target.pairEnd != null) "Duração do deslize (ms)" else "Duração do toque (ms)"
+            setText((if (target.pairEnd != null) target.durationMs.coerceAtLeast(300L) else target.durationMs).toString())
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        layout.addView(delayInput)
+        layout.addView(durInput)
+
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Ponto ${target.view.text}")
+            .setView(layout)
+            .setPositiveButton("Salvar") { _, _ ->
+                target.postDelayMs = delayInput.text.toString().toLongOrNull()?.coerceAtLeast(0L) ?: target.postDelayMs
+                target.durationMs = durInput.text.toString().toLongOrNull()?.coerceAtLeast(50L) ?: target.durationMs
+                toast("Tempo atualizado")
+            }
+            .setNeutralButton("Aplicar a todos") { _, _ ->
+                val d = delayInput.text.toString().toLongOrNull()?.coerceAtLeast(0L) ?: target.postDelayMs
+                val dur = durInput.text.toString().toLongOrNull()?.coerceAtLeast(50L) ?: target.durationMs
+                markers.filter { !it.isSwipeEnd }.forEach {
+                    it.postDelayMs = d
+                    it.durationMs = dur
+                }
+                toast("Tempo aplicado a todos os pontos")
+            }
+            .setNegativeButton("Remover") { _, _ ->
+                markers.remove(target)
+                runCatching { wm.removeView(target.view) }
+                target.pairEnd?.let { end ->
+                    markers.remove(end)
+                    runCatching { wm.removeView(end.view) }
+                }
+                renumberMarkers()
+                toast("Ponto removido")
+            }
+            .create()
+        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        dialog.show()
+    }
+
+    private fun showSaveMacroDialog() {
+        if (markers.isEmpty()) {
+            toast("Adicione pontos (+) ou deslize antes de salvar.")
+            return
+        }
+        val container = (application as App).container
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        val nameInput = EditText(this).apply {
+            hint = "Nome da macro"
+            setText("Macro ${container.macroRepository.all().size + 1}")
+        }
+        val group = RadioGroup(this)
+        val rbManual = RadioButton(this).apply { text = "Manual (Play)"; id = View.generateViewId(); isChecked = true }
+        val rbRepeat = RadioButton(this).apply { text = "Repetir contínuo"; id = View.generateViewId() }
+        val rbText = RadioButton(this).apply { text = "Quando aparecer texto"; id = View.generateViewId() }
+        group.addView(rbManual)
+        group.addView(rbRepeat)
+        group.addView(rbText)
+
+        val textInput = EditText(this).apply {
+            hint = "Texto gatilho (ex: Confirmar)"
+            visibility = View.GONE
+        }
+        group.setOnCheckedChangeListener { _, checkedId ->
+            textInput.visibility = if (checkedId == rbText.id) View.VISIBLE else View.GONE
+        }
+
+        layout.addView(nameInput)
+        layout.addView(group)
+        layout.addView(textInput)
+
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Salvar Macro")
+            .setView(layout)
+            .setPositiveButton("Salvar") { _, _ ->
+                val base = buildMacroFromMarkers(container)
+                val name = nameInput.text.toString().trim().ifEmpty { base.name }
+                val trigger = if (group.checkedRadioButtonId == rbText.id) {
+                    val q = textInput.text.toString().trim()
+                    if (q.isEmpty()) Trigger.Manual else Trigger.OnTextAppear(com.breasyclick.model.TextQuery(value = q))
+                } else Trigger.Manual
+                val repeat = if (group.checkedRadioButtonId == rbRepeat.id) RepeatPolicy.Infinite else RepeatPolicy.Once
+                val saved = base.copy(name = name, startTrigger = trigger, repeat = repeat)
+                container.macroRepository.save(saved)
+                container.prefsStore.setSelectedMacroId(saved.id)
+                toast("Macro salva: $name")
+            }
+            .setNegativeButton("Cancelar", null)
+            .create()
+        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        dialog.show()
     }
 
     private fun observeEngineState() {
@@ -520,6 +654,7 @@ class OverlayService : Service() {
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
+                    val moved = abs(event.rawX - touchRawX) > 12f || abs(event.rawY - touchRawY) > 12f
                     val dm = resources.displayMetrics
                     val centerX = params.x + sizePx / 2
                     val centerY = params.y + sizePx / 2
@@ -529,6 +664,8 @@ class OverlayService : Service() {
                     if (captureMode) {
                         CaptureBus.publish(CapturedPoint(xPct, yPct))
                         toast("Ponto capturado: %.3f, %.3f".format(xPct, yPct))
+                    } else if (!moved) {
+                        showMarkerOptionsDialog(marker)
                     }
                     return true
                 }
