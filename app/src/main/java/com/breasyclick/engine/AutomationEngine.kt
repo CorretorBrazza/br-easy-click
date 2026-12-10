@@ -209,6 +209,21 @@ class AutomationEngine(
         }
         var attempt = 0
         var lastError: RunState.Error? = null
+        if (step.action is Action.IfElse) {
+            val branchSteps = selectIfElseBranch(bridge, step.action)
+            for ((bIdx, bStep) in branchSteps.withIndex()) {
+                if (!currentCoroutineContext().isActive) return StepOutcome.Cancelled
+                when (val outcome = executeStep(bridge, macro, bIdx, bStep, iter)) {
+                    StepOutcome.Ok, StepOutcome.Skip -> Unit
+                    is StepOutcome.JumpTo -> Unit
+                    StepOutcome.Cancelled -> return StepOutcome.Cancelled
+                    is StepOutcome.StopWithError -> if (macro.stopOnError) return outcome
+                }
+            }
+            _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.POST_DELAY, iter)
+            step.postDelayMs?.let { delay(it) }
+            return StepOutcome.Ok
+        }
         while (attempt < maxAttempts && currentCoroutineContext().isActive) {
             attempt++
             _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.EXECUTING_ACTION, iter)
@@ -229,6 +244,19 @@ class AutomationEngine(
             }
         }
         return applyFailure(step, lastError ?: RunState.Error.GestureFailed(macro.id, idx, "falha desconhecida"))
+    }
+
+    private fun selectIfElseBranch(bridge: AutomationBridge, ifElse: Action.IfElse): List<Step> {
+        for (branch in ifElse.branches) {
+            val matched = when (val c = branch.condition) {
+                Condition.None -> true
+                is Condition.Delay -> true
+                is Condition.TextAppear -> bridge.findNodes(c.query).isNotEmpty()
+                is Condition.TextDisappear -> bridge.findNodes(c.query).isEmpty()
+            }
+            if (matched) return branch.steps
+        }
+        return ifElse.elseSteps
     }
 
     private fun applyFailure(step: Step, error: RunState.Error): StepOutcome = when (val f = step.onFailure) {

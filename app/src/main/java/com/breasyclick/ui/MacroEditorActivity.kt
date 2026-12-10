@@ -173,7 +173,8 @@ class MacroEditorActivity : AppCompatActivity() {
             "Aguardar texto na tela (condição)",
             "Aguardar delay (ms)",
             "Toque em nó por texto",
-            "Ação global (Voltar/Home/Notificações)"
+            "Ação global (Voltar/Home/Notificações)",
+            "Opções Avançadas (If / Else)"
         )
         AlertDialog.Builder(this)
             .setTitle("Adicionar passo")
@@ -196,10 +197,73 @@ class MacroEditorActivity : AppCompatActivity() {
                         renderSteps()
                     }
                     4 -> showGlobalActionPicker()
+                    5 -> showIfElseBuilderDialog()
                 }
             }
             .setNegativeButton("Cancelar", null)
             .show()
+    }
+
+    private fun showIfElseBuilderDialog() {
+        val branches = mutableListOf<com.breasyclick.model.Branch>()
+        val elseSteps = mutableListOf<Step>()
+
+        fun promptBranch() {
+            val condInput = android.widget.EditText(this).apply { hint = "Se aparecer o texto (ex: Aceitar)" }
+            val clickInput = android.widget.EditText(this).apply { hint = "Clicar no texto (deixe vazio p/ clicar no mesmo)" }
+            val layout = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(48, 24, 48, 8)
+                addView(condInput)
+                addView(clickInput)
+            }
+            val title = if (branches.isEmpty()) "IF (Se texto aparecer)" else "ELSE IF (Senão se)"
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(layout)
+                .setPositiveButton("Adicionar + outro") { _, _ ->
+                    val condText = condInput.text.toString().trim()
+                    if (condText.isNotEmpty()) {
+                        val target = clickInput.text.toString().trim().ifEmpty { condText }
+                        branches.add(
+                            com.breasyclick.model.Branch(
+                                condition = Condition.TextAppear(TextQuery(condText)),
+                                steps = listOf(Step(name = "Clicar $target", condition = Condition.None, action = Action.TapNode(TextQuery(target))))
+                            )
+                        )
+                    }
+                    promptBranch()
+                }
+                .setNeutralButton("Concluir (ou Else)") { _, _ ->
+                    val condText = condInput.text.toString().trim()
+                    if (condText.isNotEmpty()) {
+                        val target = clickInput.text.toString().trim().ifEmpty { condText }
+                        branches.add(
+                            com.breasyclick.model.Branch(
+                                condition = Condition.TextAppear(TextQuery(condText)),
+                                steps = listOf(Step(name = "Clicar $target", condition = Condition.None, action = Action.TapNode(TextQuery(target))))
+                            )
+                        )
+                    }
+                    if (branches.isEmpty()) return@setNeutralButton
+                    promptText("ELSE (opcional): texto para clicar se nenhum bater") { elseText ->
+                        if (elseText.isNotBlank()) {
+                            elseSteps.add(Step(name = "Else clicar $elseText", condition = Condition.None, action = Action.TapNode(TextQuery(elseText))))
+                        }
+                        steps.add(
+                            Step(
+                                name = "If/Else (${branches.size} ramos)",
+                                condition = Condition.None,
+                                action = Action.IfElse(branches = branches, elseSteps = elseSteps)
+                            )
+                        )
+                        renderSteps()
+                    }
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        }
+        promptBranch()
     }
 
     private fun addTapPointStep() {
@@ -390,6 +454,7 @@ class MacroEditorActivity : AppCompatActivity() {
             is Action.TapNode -> "tap nó \"${a.query.value}\""
             is Action.Swipe -> "swipe"
             is Action.Global -> "global ${a.kind}"
+            is Action.IfElse -> "If/Else (${a.branches.size} ramos${if (a.elseSteps.isNotEmpty()) " + Else" else ""})"
         }
         return "Condição: $cond | Ação: $act"
     }

@@ -47,6 +47,8 @@ class GestureExecutor(private val screen: ScreenMetrics) {
                 if (bridge.performGlobal(actionId)) GestureResult.Success
                 else GestureResult.Failed("ação global recusada pelo sistema")
             }
+
+            is Action.IfElse -> GestureResult.Success
         }
     }
 }

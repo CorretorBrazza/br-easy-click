@@ -90,7 +90,20 @@ sealed class Action {
     @Serializable
     @SerialName("global")
     data class Global(val kind: GlobalKind) : Action()
+
+    @Serializable
+    @SerialName("if_else")
+    data class IfElse(
+        val branches: List<Branch> = emptyList(),
+        val elseSteps: List<Step> = emptyList()
+    ) : Action()
 }
+
+@Serializable
+data class Branch(
+    val condition: Condition,
+    val steps: List<Step> = emptyList()
+)
 
 @Serializable
 enum class GlobalKind { BACK, HOME, NOTIFICATIONS }

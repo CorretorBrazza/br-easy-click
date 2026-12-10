@@ -68,6 +68,9 @@ object MacroValidator {
                     return Result.Error("Passo ${i + 1}: swipe fora da tela")
                 }
                 is Action.Global -> Unit
+                is Action.IfElse -> if (a.branches.isEmpty() && a.elseSteps.isEmpty()) {
+                    return Result.Error("Passo ${i + 1}: bloco If/Else vazio")
+                }
             }
             val timeout = step.timeoutMs
             if (timeout != null && timeout <= 0) {
