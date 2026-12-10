@@ -224,7 +224,12 @@ class OverlayService : Service() {
                 when (state) {
                     is RunState.Running -> {
                         acquireWakeLock()
-                        updateNotification("Executando: passo ${state.stepIndex + 1} (${state.phase})")
+                        val msg = when (state.phase) {
+                            RunState.Running.Phase.WAITING_TARGET_FOREGROUND -> "Aguardando app alvo..."
+                            RunState.Running.Phase.WAITING_CONDITION -> "Aguardando condicao..."
+                            RunState.Running.Phase.EXECUTING_ACTION -> "Executando passo ${state.stepIndex + 1}..."
+                        }
+                        updateNotification(msg)
                     }
                     is RunState.Armed -> {
                         releaseWakeLock()
@@ -232,13 +237,26 @@ class OverlayService : Service() {
                     }
                     is RunState.Completed -> {
                         releaseWakeLock()
-                        updateNotification("Macro concluída")
+                        updateNotification("Macro concluida")
+                        toast("Macro concluida")
                     }
                     is RunState.Error -> {
                         releaseWakeLock()
-                        updateNotification("Erro: ${state::class.simpleName}")
+                        val reason = when (state) {
+                            is RunState.Error.ServiceLost -> "servico de acessibilidade desconectado"
+                            is RunState.Error.TargetNotForeground -> "app alvo nao esta em primeiro plano (abra o app da macro)"
+                            is RunState.Error.Timeout -> "timeout no passo ${state.stepIndex + 1}"
+                            is RunState.Error.GestureFailed -> "falha no gesto: ${state.reason}"
+                        }
+                        updateNotification("Erro: $reason")
+                        toast("Erro: $reason")
                     }
-                    is RunState.Stopped, RunState.Idle -> {
+                    is RunState.Stopped -> {
+                        releaseWakeLock()
+                        updateNotification("Painel ativo")
+                        toast("Macro parada")
+                    }
+                    RunState.Idle -> {
                         releaseWakeLock()
                         updateNotification("Painel ativo")
                     }

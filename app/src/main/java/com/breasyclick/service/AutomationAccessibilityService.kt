@@ -32,6 +32,7 @@ class AutomationAccessibilityService : AccessibilityService(), AutomationBridge 
     override fun onServiceConnected() {
         super.onServiceConnected()
         BridgeRegistry.register(this)
+        seedForegroundPackage()
         Timber.i("AccessibilityService conectado")
     }
 
@@ -50,11 +51,14 @@ class AutomationAccessibilityService : AccessibilityService(), AutomationBridge 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         when (event.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                fgPkg = event.packageName?.toString()
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+                event.packageName?.toString()?.let { fgPkg = it }
+                seedForegroundPackage()
                 _wakeup.tryEmit(Unit)
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                seedForegroundPackage()
                 _wakeup.tryEmit(Unit)
             }
         }
@@ -66,7 +70,10 @@ class AutomationAccessibilityService : AccessibilityService(), AutomationBridge 
 
     override val isReady: Boolean get() = BridgeRegistry.isConnected.value
 
-    override fun foregroundPackage(): String? = fgPkg
+    override fun foregroundPackage(): String? {
+        fgPkg?.let { return it }
+        return seedForegroundPackage()
+    }
 
     override fun wakeupFlow(): Flow<Unit> = _wakeup.asSharedFlow()
 
@@ -79,14 +86,19 @@ class AutomationAccessibilityService : AccessibilityService(), AutomationBridge 
         }
     }
 
-    override suspend fun dispatchTap(xPx: Int, yPx: Int, pressMs: Long): GestureResult {
-        if (AdGate.playing) return GestureResult.Failed("anúncio em exibição")
-        val path = Path().apply { moveTo(xPx.toFloat(), yPx.toFloat()) }
-        val stroke = GestureDescription.StrokeDescription(path, 0, pressMs.coerceAtLeast(1))
+        override suspend fun dispatchTap(xPx: Int, yPx: Int, pressMs: Long): GestureResult {
+        if (AdGate.playing) return GestureResult.Failed("anuncio em exibicao")
+        val (x, y) = clampToScreen(xPx, yPx)
+        // Pequeno deslocamento (+1px) para garantir path valido em devices Samsung/Android.
+        val path = Path().apply {
+            moveTo(x.toFloat(), y.toFloat())
+            lineTo((x + 1).coerceAtMost((screenWidth() - 1).coerceAtLeast(0)).toFloat(), y.toFloat())
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, pressMs.coerceAtLeast(50))
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        Timber.d("dispatchTap x=%d y=%d pressMs=%d", x, y, pressMs)
         return dispatchGestureSuspend(gesture)
     }
-
     override suspend fun dispatchSwipe(
         x1: Int,
         y1: Int,
@@ -94,17 +106,19 @@ class AutomationAccessibilityService : AccessibilityService(), AutomationBridge 
         y2: Int,
         durationMs: Long
     ): GestureResult {
-        if (AdGate.playing) return GestureResult.Failed("anúncio em exibição")
+        if (AdGate.playing) return GestureResult.Failed("anuncio em exibicao")
+        val (sx, sy) = clampToScreen(x1, y1)
+        val (ex, ey) = clampToScreen(x2, y2)
         val path = Path().apply {
-            moveTo(x1.toFloat(), y1.toFloat())
-            lineTo(x2.toFloat(), y2.toFloat())
+            moveTo(sx.toFloat(), sy.toFloat())
+            lineTo(ex.toFloat(), ey.toFloat())
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0, durationMs.coerceAtLeast(1))
+        val stroke = GestureDescription.StrokeDescription(path, 0, durationMs.coerceAtLeast(50))
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        Timber.d("dispatchSwipe (%d,%d)->(%d,%d) dur=%d", sx, sy, ex, ey, durationMs)
         return dispatchGestureSuspend(gesture)
     }
-
-    override suspend fun performNodeClick(query: TextQuery): Boolean {
+override suspend fun performNodeClick(query: TextQuery): Boolean {
         if (AdGate.playing) return false
         val root = rootInActiveWindow ?: return false
         return try {
@@ -138,6 +152,27 @@ class AutomationAccessibilityService : AccessibilityService(), AutomationBridge 
                 cont.resume(GestureResult.Failed("dispatchGesture retornou false"))
             }
         }
+
+    private fun seedForegroundPackage(): String? {
+        val root = rootInActiveWindow ?: return fgPkg
+        return try {
+            val pkg = root.packageName?.toString()
+            if (!pkg.isNullOrBlank()) fgPkg = pkg
+            pkg
+        } finally {
+            recycleIfNeeded(root)
+        }
+    }
+
+    private fun screenWidth(): Int = resources.displayMetrics.widthPixels
+
+    private fun screenHeight(): Int = resources.displayMetrics.heightPixels
+
+    private fun clampToScreen(xPx: Int, yPx: Int): Pair<Int, Int> {
+        val maxX = (screenWidth() - 1).coerceAtLeast(0)
+        val maxY = (screenHeight() - 1).coerceAtLeast(0)
+        return xPx.coerceIn(0, maxX) to yPx.coerceIn(0, maxY)
+    }
 
     private fun recycleIfNeeded(node: AccessibilityNodeInfo) {
         if (Build.VERSION.SDK_INT < 33) {

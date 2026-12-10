@@ -1,4 +1,4 @@
-﻿package com.breasyclick.engine
+package com.breasyclick.engine
 
 import com.breasyclick.billing.DailyCounter
 import com.breasyclick.model.Action
@@ -170,7 +170,7 @@ class AutomationEngine(
         val timeout = step.timeoutMs ?: defaultTimeout(step)
 
         _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.WAITING_TARGET_FOREGROUND, iter)
-        if (!waitForForeground(bridge, macro.targetPackage, timeout)) {
+        if (!waitForForeground(bridge, macro.targetPackage, maxOf(timeout, 10_000L))) {
             return applyFailure(step, RunState.Error.TargetNotForeground(macro.id))
         }
 
