@@ -213,7 +213,7 @@ class AutomationEngine(
             val branchSteps = selectIfElseBranch(bridge, step.action)
             for ((bIdx, bStep) in branchSteps.withIndex()) {
                 if (!currentCoroutineContext().isActive) return StepOutcome.Cancelled
-                when (val outcome = executeStep(bridge, macro, bIdx, bStep, iter)) {
+                when (val outcome = runStep(macro, bStep, bIdx, iter)) {
                     StepOutcome.Ok, StepOutcome.Skip -> Unit
                     is StepOutcome.JumpTo -> Unit
                     StepOutcome.Cancelled -> return StepOutcome.Cancelled
