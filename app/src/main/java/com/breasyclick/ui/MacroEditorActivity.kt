@@ -209,42 +209,53 @@ class MacroEditorActivity : AppCompatActivity() {
         val elseSteps = mutableListOf<Step>()
 
         fun promptBranch() {
-            val condInput = android.widget.EditText(this).apply { hint = "Se aparecer o texto (ex: Aceitar)" }
-            val clickInput = android.widget.EditText(this).apply { hint = "Clicar no texto (deixe vazio p/ clicar no mesmo)" }
+            val condSpinner = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MacroEditorActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("Texto aparece", "Texto NÃO aparece"))
+            }
+            val condInput = EditText(this).apply { hint = "Texto da condição (ex: Aceitar)" }
+            val actionSpinner = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MacroEditorActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("Clicar no texto", "Voltar (BACK)", "Home"))
+            }
+            val clickInput = EditText(this).apply { hint = "Texto para clicar (vazio = mesmo da condição)" }
             val layout = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(48, 24, 48, 8)
+                addView(condSpinner)
                 addView(condInput)
+                addView(actionSpinner)
                 addView(clickInput)
             }
-            val title = if (branches.isEmpty()) "IF (Se texto aparecer)" else "ELSE IF (Senão se)"
+            fun buildBranch(): com.breasyclick.model.Branch? {
+                val condText = condInput.text.toString().trim()
+                if (condText.isEmpty()) return null
+                val cond = if (condSpinner.selectedItemPosition == 1) {
+                    Condition.TextDisappear(TextQuery(condText))
+                } else {
+                    Condition.TextAppear(TextQuery(condText))
+                }
+                val action = when (actionSpinner.selectedItemPosition) {
+                    1 -> Action.Global(GlobalKind.BACK)
+                    2 -> Action.Global(GlobalKind.HOME)
+                    else -> {
+                        val target = clickInput.text.toString().trim().ifEmpty { condText }
+                        Action.TapNode(TextQuery(target))
+                    }
+                }
+                return com.breasyclick.model.Branch(
+                    condition = cond,
+                    steps = listOf(Step(name = "Ação If/Else", condition = Condition.None, action = action))
+                )
+            }
+            val title = if (branches.isEmpty()) "IF (Condição)" else "ELSE IF (Senão se)"
             AlertDialog.Builder(this)
                 .setTitle(title)
                 .setView(layout)
                 .setPositiveButton("Adicionar + outro") { _, _ ->
-                    val condText = condInput.text.toString().trim()
-                    if (condText.isNotEmpty()) {
-                        val target = clickInput.text.toString().trim().ifEmpty { condText }
-                        branches.add(
-                            com.breasyclick.model.Branch(
-                                condition = Condition.TextAppear(TextQuery(condText)),
-                                steps = listOf(Step(name = "Clicar $target", condition = Condition.None, action = Action.TapNode(TextQuery(target))))
-                            )
-                        )
-                    }
+                    buildBranch()?.let { branches.add(it) }
                     promptBranch()
                 }
                 .setNeutralButton("Concluir (ou Else)") { _, _ ->
-                    val condText = condInput.text.toString().trim()
-                    if (condText.isNotEmpty()) {
-                        val target = clickInput.text.toString().trim().ifEmpty { condText }
-                        branches.add(
-                            com.breasyclick.model.Branch(
-                                condition = Condition.TextAppear(TextQuery(condText)),
-                                steps = listOf(Step(name = "Clicar $target", condition = Condition.None, action = Action.TapNode(TextQuery(target))))
-                            )
-                        )
-                    }
+                    buildBranch()?.let { branches.add(it) }
                     if (branches.isEmpty()) return@setNeutralButton
                     promptText("ELSE (opcional): texto para clicar se nenhum bater") { elseText ->
                         if (elseText.isNotBlank()) {
@@ -395,6 +406,28 @@ class MacroEditorActivity : AppCompatActivity() {
                 text = "Editar"
                 setOnClickListener { showEditStepDialog(index) }
             }
+            val btnUp = Button(this).apply {
+                text = "↑"
+                isEnabled = index > 0
+                setOnClickListener {
+                    if (index > 0) {
+                        val s = steps.removeAt(index)
+                        steps.add(index - 1, s)
+                        renderSteps()
+                    }
+                }
+            }
+            val btnDown = Button(this).apply {
+                text = "↓"
+                isEnabled = index < steps.lastIndex
+                setOnClickListener {
+                    if (index < steps.lastIndex) {
+                        val s = steps.removeAt(index)
+                        steps.add(index + 1, s)
+                        renderSteps()
+                    }
+                }
+            }
             val btnDelete = Button(this).apply {
                 text = "Excluir"
                 setOnClickListener {
@@ -404,6 +437,8 @@ class MacroEditorActivity : AppCompatActivity() {
             }
             actions.addView(btnCapture)
             actions.addView(btnEdit)
+            actions.addView(btnUp)
+            actions.addView(btnDown)
             actions.addView(btnDelete)
             row.addView(title)
             row.addView(detail)

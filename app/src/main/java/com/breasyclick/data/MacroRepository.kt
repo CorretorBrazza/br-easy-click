@@ -4,6 +4,8 @@ import com.breasyclick.billing.Limits
 import com.breasyclick.model.Macro
 import com.breasyclick.model.Plan
 import com.breasyclick.util.MacroValidator
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 sealed class SaveResult {
     data object Ok : SaveResult()
@@ -32,5 +34,29 @@ class MacroRepository(
 
         store.upsertMacro(macro)
         return if (v is MacroValidator.Result.Warn) SaveResult.WarnButSaved(v.reason) else SaveResult.Ok
+    }
+
+    private val jsonCodec = Json {
+        prettyPrint = true
+        ignoreUnknownKeys = true
+    }
+
+    fun exportAllJson(): String = jsonCodec.encodeToString(all())
+
+    fun importFromJson(raw: String): Int {
+        val trimmed = raw.trim()
+        val list: List<Macro> = if (trimmed.startsWith("[")) {
+            jsonCodec.decodeFromString(trimmed)
+        } else {
+            listOf(jsonCodec.decodeFromString(trimmed))
+        }
+        var imported = 0
+        for (m in list) {
+            val res = save(m)
+            if (res is SaveResult.Ok || res is SaveResult.WarnButSaved) {
+                imported++
+            }
+        }
+        return imported
     }
 }

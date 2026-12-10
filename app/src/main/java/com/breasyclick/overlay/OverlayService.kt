@@ -125,6 +125,7 @@ class OverlayService : Service() {
         val addPoint = view.findViewById<ImageButton>(R.id.btnAddPoint)
         val addSwipe = view.findViewById<ImageButton>(R.id.btnAddSwipe)
         val captureText = view.findViewById<ImageButton>(R.id.btnCaptureText)
+        val savedMacros = view.findViewById<ImageButton>(R.id.btnSavedMacros)
         val toggleVisibility = view.findViewById<ImageButton>(R.id.btnToggleVisibility)
         val saveMacro = view.findViewById<ImageButton>(R.id.btnSaveMacro)
         val close = view.findViewById<ImageButton>(R.id.btnClose)
@@ -148,6 +149,11 @@ class OverlayService : Service() {
             target = view,
             params = params,
             onTap = { showCaptureTextDialog() }
+        ))
+        savedMacros.setOnTouchListener(TapOrDragTouchListener(
+            target = view,
+            params = params,
+            onTap = { showSavedMacrosDialog() }
         ))
         toggleVisibility.setOnTouchListener(TapOrDragTouchListener(
             target = view,
@@ -426,6 +432,33 @@ class OverlayService : Service() {
                 renumberMarkers()
                 toast("Ponto removido")
             }
+            .create()
+        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        dialog.show()
+    }
+
+    private fun showSavedMacrosDialog() {
+        val container = (application as App).container
+        val list = container.macroRepository.all()
+        if (list.isEmpty()) {
+            toast("Nenhuma macro salva")
+            return
+        }
+        val names = list.map { "${it.name} (${it.steps.size} passos)" }.toTypedArray()
+        val dialog = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Executar macro salva")
+            .setItems(names) { _, which ->
+                val macro = list[which]
+                container.prefsStore.setSelectedMacroId(macro.id)
+                if (macro.startTrigger is Trigger.OnTextAppear) {
+                    container.engine.arm(macro)
+                    toast("Armada: ${macro.name}")
+                } else {
+                    container.engine.start(macro)
+                    toast("Executando: ${macro.name}")
+                }
+            }
+            .setNegativeButton("Cancelar", null)
             .create()
         dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         dialog.show()

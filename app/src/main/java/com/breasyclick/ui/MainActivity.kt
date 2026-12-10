@@ -69,6 +69,36 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, MacroEditorActivity::class.java))
         }
 
+        findViewById<Button>(R.id.btnExportJson).setOnClickListener {
+            val json = container.macroRepository.exportAllJson()
+            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("BR Easy Click Macros", json))
+            Toast.makeText(this, "Macros exportadas para a área de transferência!", Toast.LENGTH_SHORT).show()
+        }
+
+        findViewById<Button>(R.id.btnImportJson).setOnClickListener {
+            val input = android.widget.EditText(this).apply {
+                hint = "Cole aqui o JSON das macros"
+                minLines = 4
+            }
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Importar Macros (JSON)")
+                .setView(input)
+                .setPositiveButton("Importar") { _, _ ->
+                    val raw = input.text?.toString().orEmpty()
+                    runCatching { container.macroRepository.importFromJson(raw) }
+                        .onSuccess { count ->
+                            Toast.makeText(this, "$count macro(s) importada(s)!", Toast.LENGTH_SHORT).show()
+                            refreshUi()
+                        }
+                        .onFailure { err ->
+                            Toast.makeText(this, "JSON inválido: ${err.message}", Toast.LENGTH_LONG).show()
+                        }
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        }
+
         findViewById<Button>(R.id.btnStartOverlay).setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
                 Toast.makeText(this, "Conceda a permissão de sobreposição primeiro.", Toast.LENGTH_SHORT).show()
