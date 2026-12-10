@@ -2,9 +2,7 @@ package com.breasyclick.overlay
 
 import android.app.AlertDialog
 import android.app.Notification
-import android.app.AlertDialog
 import android.app.NotificationChannel
-import android.app.AlertDialog
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
