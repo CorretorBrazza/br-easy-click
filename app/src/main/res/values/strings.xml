@@ -1,0 +1,46 @@
+<resources>
+    <string name="app_name">BR Easy Click</string>
+    <string name="title_permissions">Permissões</string>
+    <string name="title_macro_editor">Editor de macro</string>
+    <string name="btn_new_macro">Nova macro</string>
+    <string name="btn_save">Salvar</string>
+    <string name="btn_add_step">Adicionar passo</string>
+    <string name="btn_capture_point">Capturar ponto</string>
+    <string name="btn_pick_app">Escolher app</string>
+    <string name="label_target_app">App alvo (package)</string>
+    <string name="label_macro_name">Nome da macro</string>
+    <string name="label_no_macros">Nenhuma macro. Toque em "Nova macro".</string>
+    <string name="label_debug_paid">Modo debug: plano PAID</string>
+    <string name="msg_select_macro">Selecione uma macro.</string>
+    <string name="accessibility_service_description">BR Easy Click usa o serviço de acessibilidade para executar macros criadas por você (cliques e leitura de texto na tela) em apps de produtividade. O app não coleta nem envia seus dados.</string>
+
+    <string name="perm_accessibility_title">Acessibilidade</string>
+    <string name="perm_accessibility_desc">Necessária para ler texto na tela e executar cliques das suas macros.</string>
+    <string name="perm_overlay_title">Sobrepor a outros apps</string>
+    <string name="perm_overlay_desc">Necessária para mostrar o painel flutuante e os marcadores de clique.</string>
+    <string name="perm_notifications_title">Notificações</string>
+    <string name="perm_notifications_desc">Usada para mostrar o controle da automação e avisos importantes.</string>
+    <string name="perm_battery_title">Bateria (recomendado)</string>
+    <string name="perm_battery_desc">Evita que o sistema encerre a automação durante a execução.</string>
+
+    <string name="action_grant">Conceder</string>
+    <string name="action_open_settings">Abrir configurações</string>
+    <string name="action_continue">Continuar</string>
+    <string name="status_granted">Concedido</string>
+    <string name="status_pending">Pendente</string>
+
+    <string name="overlay_start">Iniciar painel</string>
+    <string name="overlay_stop">Parar</string>
+    <string name="overlay_play">Play</string>
+    <string name="overlay_pause">Pausar</string>
+    <string name="overlay_add_point">+ Ponto</string>
+    <string name="overlay_close">Fechar</string>
+    <string name="overlay_waiting_text">Aguardando texto...</string>
+    <string name="overlay_running">Executando macro</string>
+
+    <string name="log_clear">Limpar logs</string>
+    <string name="log_privacy_notice">Os logs podem conter textos lidos da tela para depuração. Eles ficam apenas neste dispositivo.</string>
+
+    <string name="onboarding_title">Configure as permissões</string>
+    <string name="onboarding_subtitle">O BR Easy Click precisa de algumas permissões para automatizar suas macros com segurança.</string>
+</resources>

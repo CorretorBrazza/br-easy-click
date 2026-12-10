@@ -1,0 +1,143 @@
+package com.breasyclick.model
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import java.util.UUID
+
+@Serializable
+data class Macro(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val enabled: Boolean = true,
+    val targetPackage: String,
+    val startTrigger: Trigger = Trigger.Manual,
+    val steps: List<Step> = emptyList(),
+    val repeat: RepeatPolicy = RepeatPolicy.Once,
+    val stopOnError: Boolean = true
+)
+
+@Serializable
+sealed class Trigger {
+    @Serializable
+    @SerialName("manual")
+    data object Manual : Trigger()
+
+    @Serializable
+    @SerialName("on_text")
+    data class OnTextAppear(val query: TextQuery) : Trigger()
+}
+
+@Serializable
+data class Step(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String? = null,
+    val enabled: Boolean = true,
+    val condition: Condition,
+    val action: Action,
+    val timeoutMs: Long? = null,
+    val onFailure: FailurePolicy = FailurePolicy.Stop,
+    val postDelayMs: Long? = null
+)
+
+@Serializable
+sealed class Condition {
+    @Serializable
+    @SerialName("none")
+    data object None : Condition()
+
+    @Serializable
+    @SerialName("delay")
+    data class Delay(val ms: Long) : Condition()
+
+    @Serializable
+    @SerialName("text_appear")
+    data class TextAppear(val query: TextQuery) : Condition()
+
+    @Serializable
+    @SerialName("text_disappear")
+    data class TextDisappear(val query: TextQuery) : Condition()
+}
+
+@Serializable
+sealed class Action {
+    @Serializable
+    @SerialName("tap_point")
+    data class TapPoint(
+        val xPct: Float,
+        val yPct: Float,
+        val pressMs: Long = 50,
+        val captureW: Int? = null,
+        val captureH: Int? = null
+    ) : Action()
+
+    @Serializable
+    @SerialName("tap_node")
+    data class TapNode(
+        val query: TextQuery,
+        val pressMs: Long = 50
+    ) : Action()
+
+    @Serializable
+    @SerialName("swipe")
+    data class Swipe(
+        val x1Pct: Float,
+        val y1Pct: Float,
+        val x2Pct: Float,
+        val y2Pct: Float,
+        val durationMs: Long
+    ) : Action()
+
+    @Serializable
+    @SerialName("global")
+    data class Global(val kind: GlobalKind) : Action()
+}
+
+@Serializable
+enum class GlobalKind { BACK, HOME, NOTIFICATIONS }
+
+@Serializable
+data class TextQuery(
+    val value: String,
+    val match: MatchMode = MatchMode.Contains,
+    val field: Field = Field.Any,
+    val packageName: String? = null,
+    val ignoreCase: Boolean = true
+)
+
+@Serializable
+enum class MatchMode { Contains, Exact, Regex }
+
+@Serializable
+enum class Field { Text, ContentDesc, ViewId, Any }
+
+@Serializable
+sealed class FailurePolicy {
+    @Serializable
+    @SerialName("stop")
+    data object Stop : FailurePolicy()
+
+    @Serializable
+    @SerialName("skip")
+    data object Skip : FailurePolicy()
+
+    @Serializable
+    @SerialName("retry")
+    data class Retry(val n: Int, val intervalMs: Long = 500) : FailurePolicy()
+}
+
+@Serializable
+sealed class RepeatPolicy {
+    @Serializable
+    @SerialName("once")
+    data object Once : RepeatPolicy()
+
+    @Serializable
+    @SerialName("n")
+    data class N(val count: Int) : RepeatPolicy()
+
+    @Serializable
+    @SerialName("infinite")
+    data object Infinite : RepeatPolicy()
+}
+
+enum class Plan { FREE, PAID }
