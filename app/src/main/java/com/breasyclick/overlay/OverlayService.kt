@@ -487,12 +487,7 @@ class OverlayService : Service() {
             this.y = y
         }
         val marker = Marker(view = markerView, xPx = x, yPx = y, tapText = text)
-        markerView.setOnTouchListener(TapOrDragTouchListener(
-            target = markerView,
-            params = lp,
-            onMove = { nx, ny -> marker.xPx = nx; marker.yPx = ny },
-            onTap = { showMarkerConfigDialog(marker) }
-        ))
+        markerView.setOnTouchListener(MarkerTouchListener(marker, lp, dp(44)))
         markers.add(marker)
         wm.addView(markerView, lp)
         toast("Texto adicionado: $text")
