@@ -123,6 +123,10 @@ sealed class FailurePolicy {
     @Serializable
     @SerialName("retry")
     data class Retry(val n: Int, val intervalMs: Long = 500) : FailurePolicy()
+
+    @Serializable
+    @SerialName("goto_step")
+    data class GotoStep(val stepIndex: Int, val maxJumps: Int = 20) : FailurePolicy()
 }
 
 @Serializable

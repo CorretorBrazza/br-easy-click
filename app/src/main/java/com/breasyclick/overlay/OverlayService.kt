@@ -26,6 +26,13 @@ import com.breasyclick.App
 import com.breasyclick.R
 import com.breasyclick.engine.RunState
 import com.breasyclick.engine.StartResult
+import com.breasyclick.model.Action
+import com.breasyclick.model.Macro
+import com.breasyclick.model.RepeatPolicy
+import com.breasyclick.model.Step
+import com.breasyclick.model.Trigger
+import com.breasyclick.service.BridgeRegistry
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,7 +59,9 @@ class OverlayService : Service() {
     private data class Marker(
         val view: TextView,
         var xPx: Int,
-        var yPx: Int
+        var yPx: Int,
+        val pairEnd: Marker? = null,
+        val isSwipeEnd: Boolean = false
     )
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -104,6 +113,7 @@ class OverlayService : Service() {
 
         val playStop = view.findViewById<ImageButton>(R.id.btnPlayStop)
         val addPoint = view.findViewById<ImageButton>(R.id.btnAddPoint)
+        val addSwipe = view.findViewById<ImageButton>(R.id.btnAddSwipe)
         val removePoint = view.findViewById<ImageButton>(R.id.btnRemovePoint)
         val close = view.findViewById<ImageButton>(R.id.btnClose)
 
@@ -116,6 +126,11 @@ class OverlayService : Service() {
             target = view,
             params = params,
             onTap = { addMarkerAtCenter() }
+        ))
+        addSwipe.setOnTouchListener(TapOrDragTouchListener(
+            target = view,
+            params = params,
+            onTap = { addSwipeAtCenter() }
         ))
         removePoint.setOnTouchListener(TapOrDragTouchListener(
             target = view,
@@ -143,16 +158,27 @@ class OverlayService : Service() {
             return
         }
 
-        val selectedId = container.prefsStore.getSelectedMacroId()
-        val macro = selectedId?.let { container.macroRepository.get(it) }
-            ?: container.macroRepository.all().firstOrNull { it.enabled }
+        val macro = if (markers.isNotEmpty()) {
+            buildMacroFromMarkers(container)
+        } else {
+            val selectedId = container.prefsStore.getSelectedMacroId()
+            selectedId?.let { container.macroRepository.get(it) }
+                ?: container.macroRepository.all().firstOrNull { it.enabled }
+        }
 
         if (macro == null) {
-            toast("Selecione/crie uma macro no app antes de iniciar.")
+            toast("Selecione/crie uma macro no app ou adicione pontos (+) antes de iniciar.")
             return
         }
         if (!macro.enabled) {
             toast("A macro selecionada está desativada.")
+            return
+        }
+
+        val trigger = macro.startTrigger
+        if (trigger is Trigger.OnTextAppear) {
+            engine.arm(macro)
+            toast("Aguardando texto: ${trigger.query.text}")
             return
         }
 
@@ -169,6 +195,93 @@ class OverlayService : Service() {
             StartResult.ServiceNotReady -> toast("Ative o serviço de acessibilidade do BR Easy Click.")
             is StartResult.Invalid -> toast("Macro inválida: ${result.reason}")
         }
+    }
+
+    private fun buildMacroFromMarkers(container: com.breasyclick.AppContainer): Macro {
+        val w = container.screenMetrics.width().takeIf { it > 0 } ?: resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val h = container.screenMetrics.height().takeIf { it > 0 } ?: resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val pkg = BridgeRegistry.current?.foregroundPackage()?.takeIf { it.isNotBlank() } ?: packageName
+        val steps = mutableListOf<Step>()
+        var stepNum = 1
+        for (marker in markers) {
+            if (marker.isSwipeEnd) continue
+            val centerX = marker.xPx + marker.view.width / 2f
+            val centerY = marker.yPx + marker.view.height / 2f
+            val end = marker.pairEnd
+            val action = if (end != null) {
+                val endX = end.xPx + end.view.width / 2f
+                val endY = end.yPx + end.view.height / 2f
+                Action.Swipe(
+                    x1Pct = (centerX / w).coerceIn(0f, 1f),
+                    y1Pct = (centerY / h).coerceIn(0f, 1f),
+                    x2Pct = (endX / w).coerceIn(0f, 1f),
+                    y2Pct = (endY / h).coerceIn(0f, 1f),
+                    durationMs = 300L
+                )
+            } else {
+                Action.TapPoint(
+                    xPct = (centerX / w).coerceIn(0f, 1f),
+                    yPct = (centerY / h).coerceIn(0f, 1f),
+                    pressMs = 50L
+                )
+            }
+            steps.add(
+                Step(
+                    id = "marker_${stepNum++}",
+                    action = action,
+                    postDelayMs = 400L
+                )
+            )
+        }
+        return Macro(
+            id = "quick_${UUID.randomUUID()}",
+            name = "Pontos rápidos (${markers.size})",
+            targetPackage = pkg,
+            steps = steps,
+            repeat = RepeatPolicy.Once,
+            startTrigger = Trigger.Manual
+        )
+    }
+
+    private fun addSwipeAtCenter() {
+        val dm = resources.displayMetrics
+        val sizePx = dp(44)
+        val x1 = (dm.widthPixels / 2 - sizePx / 2).coerceAtLeast(0)
+        val y1 = (dm.heightPixels / 2 - sizePx / 2 + dp(60)).coerceAtLeast(0)
+        val y2 = (dm.heightPixels / 2 - sizePx / 2 - dp(60)).coerceAtLeast(0)
+
+        val stepLabel = (markers.count { !it.isSwipeEnd } + 1).toString()
+        val endView = createMarkerView("${stepLabel}B")
+        val endParams = overlayParams(sizePx, sizePx).apply {
+            gravity = Gravity.TOP or Gravity.START
+            this.x = x1
+            this.y = y2
+        }
+        val endMarker = Marker(endView, x1, y2, isSwipeEnd = true)
+        endView.setOnTouchListener(MarkerTouchListener(endMarker, endParams))
+        wm.addView(endView, endParams)
+
+        val startView = createMarkerView("${stepLabel}A")
+        val startParams = overlayParams(sizePx, sizePx).apply {
+            gravity = Gravity.TOP or Gravity.START
+            this.x = x1
+            this.y = y1
+        }
+        val startMarker = Marker(startView, x1, y1, pairEnd = endMarker)
+        startView.setOnTouchListener(MarkerTouchListener(startMarker, startParams))
+        wm.addView(startView, startParams)
+
+        markers.add(startMarker)
+        markers.add(endMarker)
+        toast("Deslize ${stepLabel}A -> ${stepLabel}B adicionado. Arraste para ajustar.")
+    }
+
+    private fun createMarkerView(label: String): TextView = TextView(this).apply {
+        text = label
+        textSize = 14f
+        setTextColor(0xFFFFFFFF.toInt())
+        gravity = Gravity.CENTER
+        setBackgroundResource(R.drawable.bg_overlay_marker)
     }
 
     private fun addMarkerAtCenter() {
@@ -221,6 +334,7 @@ class OverlayService : Service() {
         stateJob = serviceScope.launch {
             engine.state.collect { state ->
                 updatePlayIcon(state)
+                setMarkersTouchable(state !is RunState.Running)
                 when (state) {
                     is RunState.Running -> {
                         acquireWakeLock()
@@ -266,6 +380,21 @@ class OverlayService : Service() {
                         updateNotification("Pausado")
                     }
                 }
+            }
+        }
+    }
+
+    private fun setMarkersTouchable(touchable: Boolean) {
+        markers.forEach { marker ->
+            val lp = marker.view.layoutParams as? WindowManager.LayoutParams ?: return@forEach
+            val newFlags = if (touchable) {
+                lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            } else {
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+            if (lp.flags != newFlags) {
+                lp.flags = newFlags
+                runCatching { wm.updateViewLayout(marker.view, lp) }
             }
         }
     }

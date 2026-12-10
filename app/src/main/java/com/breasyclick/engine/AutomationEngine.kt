@@ -135,11 +135,27 @@ class AutomationEngine(
             var iter = 0
             while (currentCoroutineContext().isActive && iter < iterations) {
                 iter++
-                for ((idx, step) in macro.steps.withIndex()) {
-                    if (!step.enabled) continue
+                var idx = 0
+                var jumps = 0
+                while (idx < macro.steps.size) {
+                    val step = macro.steps[idx]
+                    if (!step.enabled) {
+                        idx++
+                        continue
+                    }
                     if (!currentCoroutineContext().isActive) return
                     when (val o = runStep(macro, step, idx, iter)) {
-                        StepOutcome.Ok, StepOutcome.Skip -> Unit
+                        StepOutcome.Ok, StepOutcome.Skip -> idx++
+                        is StepOutcome.JumpTo -> {
+                            val maxJumps = (step.onFailure as? FailurePolicy.GotoStep)?.maxJumps ?: 20
+                            if (o.targetIndex in macro.steps.indices && jumps < maxJumps) {
+                                jumps++
+                                idx = o.targetIndex
+                            } else {
+                                _state.value = RunState.Error.Timeout(macro.id, idx)
+                                return
+                            }
+                        }
                         StepOutcome.Cancelled -> {
                             _state.value = RunState.Stopped(macro.id)
                             return
@@ -160,6 +176,7 @@ class AutomationEngine(
     private sealed class StepOutcome {
         data object Ok : StepOutcome()
         data object Skip : StepOutcome()
+        data class JumpTo(val targetIndex: Int) : StepOutcome()
         data object Cancelled : StepOutcome()
         data class StopWithError(val error: RunState.Error) : StepOutcome()
     }
@@ -214,10 +231,11 @@ class AutomationEngine(
         return applyFailure(step, lastError ?: RunState.Error.GestureFailed(macro.id, idx, "falha desconhecida"))
     }
 
-    private fun applyFailure(step: Step, error: RunState.Error): StepOutcome = when (step.onFailure) {
+    private fun applyFailure(step: Step, error: RunState.Error): StepOutcome = when (val f = step.onFailure) {
         FailurePolicy.Stop -> StepOutcome.StopWithError(error)
         FailurePolicy.Skip -> StepOutcome.Skip
         is FailurePolicy.Retry -> StepOutcome.StopWithError(error) // retries esgotados
+        is FailurePolicy.GotoStep -> StepOutcome.JumpTo(f.stepIndex)
     }
 
     private fun defaultTimeout(step: Step): Long = when (step.condition) {
