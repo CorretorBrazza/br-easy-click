@@ -89,7 +89,7 @@ class MainActivity : AppCompatActivity() {
                     runCatching { container.macroRepository.importFromJson(raw) }
                         .onSuccess { count ->
                             Toast.makeText(this, "$count macro(s) importada(s)!", Toast.LENGTH_SHORT).show()
-                            refreshUi()
+                            refreshStatus()
                         }
                         .onFailure { err ->
                             Toast.makeText(this, "JSON inválido: ${err.message}", Toast.LENGTH_LONG).show()
