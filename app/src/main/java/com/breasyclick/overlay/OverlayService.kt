@@ -365,11 +365,15 @@ class OverlayService : Service() {
         val delayInput = EditText(this).apply {
             hint = "Atraso após passo (ms)"
             setText(target.postDelayMs.toString())
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFFAAAAAA.toInt())
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
         val durInput = EditText(this).apply {
             hint = if (target.pairEnd != null) "Duração do deslize (ms)" else "Duração do toque (ms)"
             setText((if (target.pairEnd != null) target.durationMs.coerceAtLeast(300L) else target.durationMs).toString())
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFFAAAAAA.toInt())
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
         layout.addView(delayInput)
@@ -420,17 +424,21 @@ class OverlayService : Service() {
         val nameInput = EditText(this).apply {
             hint = "Nome da macro"
             setText("Macro ${container.macroRepository.all().size + 1}")
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFFAAAAAA.toInt())
         }
         val group = RadioGroup(this)
-        val rbManual = RadioButton(this).apply { text = "Manual (Play)"; id = View.generateViewId(); isChecked = true }
-        val rbRepeat = RadioButton(this).apply { text = "Repetir contínuo"; id = View.generateViewId() }
-        val rbText = RadioButton(this).apply { text = "Quando aparecer texto"; id = View.generateViewId() }
+        val rbManual = RadioButton(this).apply { text = "Manual (Play)"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId(); isChecked = true }
+        val rbRepeat = RadioButton(this).apply { text = "Repetir contínuo"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId() }
+        val rbText = RadioButton(this).apply { text = "Quando aparecer texto"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId() }
         group.addView(rbManual)
         group.addView(rbRepeat)
         group.addView(rbText)
 
         val textInput = EditText(this).apply {
             hint = "Texto gatilho (ex: Confirmar)"
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFFAAAAAA.toInt())
             visibility = View.GONE
         }
         group.setOnCheckedChangeListener { _, checkedId ->

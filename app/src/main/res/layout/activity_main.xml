@@ -47,14 +47,16 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="Engine: ocioso"
-            android:textSize="14sp" />
+            android:textSize="14sp"
+            android:visibility="gone" />
 
         <Switch
             android:id="@+id/switchDebugPaid"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="@string/label_debug_paid" />
+            android:text="@string/label_debug_paid"
+            android:visibility="gone" />
 
         <Button
             android:id="@+id/btnNewMacro"
@@ -75,7 +77,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="@string/overlay_start" />
+            android:text="@string/overlay_start"
+            android:visibility="gone" />
 
         <Button
             android:id="@+id/btnClearLogs"
