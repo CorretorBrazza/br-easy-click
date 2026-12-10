@@ -228,6 +228,7 @@ class OverlayService : Service() {
                             RunState.Running.Phase.WAITING_TARGET_FOREGROUND -> "Aguardando app alvo..."
                             RunState.Running.Phase.WAITING_CONDITION -> "Aguardando condicao..."
                             RunState.Running.Phase.EXECUTING_ACTION -> "Executando passo ${state.stepIndex + 1}..."
+                            RunState.Running.Phase.POST_DELAY -> "Aguardando pos-delay..."
                         }
                         updateNotification(msg)
                     }
