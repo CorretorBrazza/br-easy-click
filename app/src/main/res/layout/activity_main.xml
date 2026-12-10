@@ -66,6 +66,13 @@
             android:text="@string/btn_new_macro" />
 
         <Button
+            android:id="@+id/btnAdvancedOptions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Opções Avançadas (If / Else)" />
+
+        <Button
             android:id="@+id/btnPermissions"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

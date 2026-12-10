@@ -65,6 +65,10 @@ class MainActivity : AppCompatActivity() {
             moveTaskToBack(true)
         }
 
+        findViewById<Button>(R.id.btnAdvancedOptions).setOnClickListener {
+            startActivity(Intent(this, MacroEditorActivity::class.java))
+        }
+
         findViewById<Button>(R.id.btnStartOverlay).setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
                 Toast.makeText(this, "Conceda a permissão de sobreposição primeiro.", Toast.LENGTH_SHORT).show()
