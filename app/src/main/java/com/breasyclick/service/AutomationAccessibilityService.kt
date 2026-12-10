@@ -164,9 +164,17 @@ override suspend fun performNodeClick(query: TextQuery): Boolean {
         }
     }
 
-    private fun screenWidth(): Int = resources.displayMetrics.widthPixels
+    private fun screenWidth(): Int = realScreenSize().first
 
-    private fun screenHeight(): Int = resources.displayMetrics.heightPixels
+    private fun screenHeight(): Int = realScreenSize().second
+
+    private fun realScreenSize(): Pair<Int, Int> {
+        val wm = getSystemService(WINDOW_SERVICE) as android.view.WindowManager
+        val dm = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.getRealMetrics(dm)
+        return dm.widthPixels to dm.heightPixels
+    }
 
     private fun clampToScreen(xPx: Int, yPx: Int): Pair<Int, Int> {
         val maxX = (screenWidth() - 1).coerceAtLeast(0)
