@@ -1,4 +1,4 @@
-package com.breasyclick.engine
+﻿package com.breasyclick.engine
 
 import com.breasyclick.billing.DailyCounter
 import com.breasyclick.model.Action
@@ -16,6 +16,7 @@ import com.breasyclick.util.MacroValidator
 import com.breasyclick.util.ScreenMetrics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,7 +47,7 @@ class AutomationEngine(
             is MacroValidator.Result.Warn -> Timber.w("Macro warn: %s", v.reason)
             MacroValidator.Result.Ok -> Unit
         }
-        if (!screen.isReady()) return StartResult.Invalid("Métricas de tela indisponíveis")
+        if (!screen.isReady()) return StartResult.Invalid("MÃ©tricas de tela indisponÃ­veis")
         if (!BridgeRegistry.isConnected.value) return StartResult.ServiceNotReady
 
         if (!counter.canExecute(planProvider())) {
@@ -67,13 +68,13 @@ class AutomationEngine(
         return StartResult.Started
     }
 
-    /** Arma uma macro cujo trigger é OnTextAppear. Poll apenas quando app alvo em foreground. */
+    /** Arma uma macro cujo trigger Ã© OnTextAppear. Poll apenas quando app alvo em foreground. */
     fun arm(macro: Macro) {
         val trigger = macro.startTrigger as? Trigger.OnTextAppear ?: return
         armedJob?.cancel()
         armedJob = scope.launch {
             _state.value = RunState.Armed(macro.id)
-            while (isActive) {
+            while (currentCoroutineContext().isActive) {
                 val bridge = BridgeRegistry.current
                 if (bridge == null || !BridgeRegistry.isConnected.value) {
                     delay(1000)
@@ -100,7 +101,7 @@ class AutomationEngine(
                     StartResult.Started -> job?.join()
                     else -> Timber.w("arm: start recusou (%s); permanece ARMED", r)
                 }
-                if (isActive) _state.value = RunState.Armed(macro.id)
+                if (currentCoroutineContext().isActive) _state.value = RunState.Armed(macro.id)
                 delay(POLL_INTERVAL_MS)
             }
         }
@@ -132,11 +133,11 @@ class AutomationEngine(
                 RepeatPolicy.Infinite -> Int.MAX_VALUE
             }
             var iter = 0
-            while (isActive && iter < iterations) {
+            while (currentCoroutineContext().isActive && iter < iterations) {
                 iter++
                 for ((idx, step) in macro.steps.withIndex()) {
                     if (!step.enabled) continue
-                    if (!isActive) return
+                    if (!currentCoroutineContext().isActive) return
                     when (val o = runStep(macro, step, idx, iter)) {
                         StepOutcome.Ok, StepOutcome.Skip -> Unit
                         StepOutcome.Cancelled -> {
@@ -150,7 +151,7 @@ class AutomationEngine(
                     }
                 }
             }
-            if (isActive) _state.value = RunState.Completed(macro.id, iter)
+            if (currentCoroutineContext().isActive) _state.value = RunState.Completed(macro.id, iter)
         } finally {
             watcher.cancel()
         }
@@ -191,7 +192,7 @@ class AutomationEngine(
         }
         var attempt = 0
         var lastError: RunState.Error? = null
-        while (attempt < maxAttempts && isActive) {
+        while (attempt < maxAttempts && currentCoroutineContext().isActive) {
             attempt++
             _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.EXECUTING_ACTION, iter)
             when (val r = gestures.execute(bridge, step.action)) {
@@ -229,7 +230,7 @@ class AutomationEngine(
         pkg: String,
         ms: Long
     ): Boolean = withTimeoutOrNull(ms) {
-        while (isActive) {
+        while (currentCoroutineContext().isActive) {
             if (bridge.foregroundPackage() == pkg) return@withTimeoutOrNull true
             withTimeoutOrNull(POLL_INTERVAL_MS) { bridge.wakeupFlow().first() }
         }
@@ -242,7 +243,7 @@ class AutomationEngine(
         ms: Long,
         wantPresent: Boolean
     ): Boolean = withTimeoutOrNull(ms) {
-        while (isActive) {
+        while (currentCoroutineContext().isActive) {
             val present = bridge.findNodes(query).isNotEmpty()
             if (present == wantPresent) return@withTimeoutOrNull true
             withTimeoutOrNull(POLL_INTERVAL_MS) { bridge.wakeupFlow().first() }
@@ -256,3 +257,4 @@ class AutomationEngine(
         const val FOREGROUND_WAKE_TIMEOUT_MS = 2000L
     }
 }
+

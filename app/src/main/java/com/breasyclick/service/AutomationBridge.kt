@@ -37,7 +37,7 @@ interface AutomationBridge {
     suspend fun performNodeClick(query: TextQuery): Boolean
 
     /** Ação global do sistema (BACK/HOME/NOTIFICATIONS). */
-    fun performGlobalAction(action: Int): Boolean
+    fun performGlobal(action: Int): Boolean
 
     /** Emitido em TYPE_WINDOW_STATE_CHANGED e TYPE_WINDOW_CONTENT_CHANGED. */
     fun wakeupFlow(): Flow<Unit>

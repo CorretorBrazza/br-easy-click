@@ -44,7 +44,7 @@ class GestureExecutor(private val screen: ScreenMetrics) {
                     GlobalKind.HOME -> AccessibilityService.GLOBAL_ACTION_HOME
                     GlobalKind.NOTIFICATIONS -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
                 }
-                if (bridge.performGlobalAction(actionId)) GestureResult.Success
+                if (bridge.performGlobal(actionId)) GestureResult.Success
                 else GestureResult.Failed("ação global recusada pelo sistema")
             }
         }

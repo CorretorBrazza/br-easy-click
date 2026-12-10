@@ -114,9 +114,9 @@ class AutomationAccessibilityService : AccessibilityService(), AutomationBridge 
         }
     }
 
-    override fun performGlobalAction(action: Int): Boolean {
+    override fun performGlobal(action: Int): Boolean {
         if (AdGate.playing) return false
-        return super.performGlobalAction(action)
+        return performGlobalAction(action)
     }
 
     private suspend fun dispatchGestureSuspend(gesture: GestureDescription): GestureResult =
