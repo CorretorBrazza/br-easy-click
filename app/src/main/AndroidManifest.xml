@@ -26,6 +26,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.BREasyClick">
 
+        <!-- AdMob App ID de TESTE (substituir pelo ID real antes de publicar). -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-3940256099942544~3347511713" />
+
         <activity
             android:name=".ui.MainActivity"
             android:exported="true">
