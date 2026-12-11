@@ -48,7 +48,10 @@ object MacroMigration {
             is Condition.TextAppear -> listOf(
                 step.copy(
                     condition = Condition.None,
-                    action = Action.WaitText(condition.query)
+                    action = Action.WaitText(
+                        query = condition.query,
+                        timeoutMs = step.timeoutMs ?: 15_000
+                    )
                 ),
                 base
             )
@@ -56,7 +59,11 @@ object MacroMigration {
             is Condition.TextDisappear -> listOf(
                 step.copy(
                     condition = Condition.None,
-                    action = Action.WaitText(condition.query, absent = true)
+                    action = Action.WaitText(
+                        query = condition.query,
+                        timeoutMs = step.timeoutMs ?: 15_000,
+                        absent = true
+                    )
                 ),
                 base
             )
