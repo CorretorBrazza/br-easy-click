@@ -69,4 +69,44 @@ class PrefsStore(ctx: Context) {
     fun setDebugPaid(enabled: Boolean) {
         settingsPrefs.edit().putBoolean(keyDebugPaid, enabled).apply()
     }
+
+    fun isLifetimePro(): Boolean = settingsPrefs.getBoolean("is_lifetime_pro", false)
+
+    fun setLifetimePro(enabled: Boolean) {
+        settingsPrefs.edit().putBoolean("is_lifetime_pro", enabled).apply()
+    }
+
+    fun proExpiryDate(): Long = settingsPrefs.getLong("pro_expiry_date", 0L)
+
+    fun saveProExpiryDate(millis: Long) {
+        settingsPrefs.edit().putLong("pro_expiry_date", millis).apply()
+    }
+
+    fun isProActive(): Boolean = isLifetimePro() || proExpiryDate() > System.currentTimeMillis()
+
+    fun activateProCode(code: String): Pair<Boolean, String> {
+        val codeUpper = code.uppercase().trim()
+        if (codeUpper == "PRO-VITALICIO-CC") {
+            setLifetimePro(true)
+            return true to "Versão PRO Vitalícia ativada!"
+        }
+        if (codeUpper.startsWith("CC-") && codeUpper.length == 9) {
+            val datePart = codeUpper.substring(3)
+            val day = datePart.substring(0, 2).toIntOrNull()
+            val month = datePart.substring(2, 4).toIntOrNull()
+            val year = datePart.substring(4, 6).toIntOrNull()?.let { 2000 + it }
+            if (day != null && month != null && year != null && month in 1..12 && day in 1..31) {
+                val cal = java.util.Calendar.getInstance().apply {
+                    set(year, month - 1, day, 23, 59, 59)
+                }
+                return if (cal.timeInMillis > System.currentTimeMillis()) {
+                    saveProExpiryDate(cal.timeInMillis)
+                    true to "Ativado até %02d/%02d/%04d".format(day, month, year)
+                } else {
+                    false to "Este código já expirou!"
+                }
+            }
+        }
+        return false to "Código inválido!"
+    }
 }

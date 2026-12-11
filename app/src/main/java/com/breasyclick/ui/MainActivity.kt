@@ -69,6 +69,19 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, MacroEditorActivity::class.java))
         }
 
+        findViewById<Button>(R.id.navHome).setOnClickListener {
+            Toast.makeText(this, "Home", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.navMacros).setOnClickListener {
+            Toast.makeText(this, "Macros (em breve)", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.navSettings).setOnClickListener {
+            Toast.makeText(this, "Configurações (em breve)", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.navAbout).setOnClickListener {
+            showAboutDialog()
+        }
+
         findViewById<Button>(R.id.btnExportJson).setOnClickListener {
             val json = container.macroRepository.exportAllJson()
             val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -235,5 +248,44 @@ class MainActivity : AppCompatActivity() {
         val am = getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
         val enabled = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
         return enabled.any { it.resolveInfo.serviceInfo.name == AutomationAccessibilityService::class.java.name }
+    }
+
+    private fun showAboutDialog() {
+        val prefs = container.prefsStore
+        val statusText = when {
+            prefs.isLifetimePro() -> "Plano: PRO Vitalício"
+            prefs.proExpiryDate() > System.currentTimeMillis() -> {
+                val df = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault())
+                "Plano: PRO até ${df.format(java.util.Date(prefs.proExpiryDate()))}"
+            }
+            else -> "Plano: Free (5 macros / 5 execuções por dia)"
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Sobre o BR Easy Click")
+            .setMessage("Versão 0.1.0\n\n$statusText\n\nAutomação de cliques por macro focada em produtividade.")
+            .setPositiveButton("OK", null)
+            .setNeutralButton("Código de acesso") { _, _ ->
+                showProCodeDialog()
+            }
+            .show()
+    }
+
+    private fun showProCodeDialog() {
+        val input = android.widget.EditText(this).apply {
+            hint = "Digite o código (ex: CC-090526)"
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Ativar versão PRO")
+            .setView(input)
+            .setPositiveButton("Ativar") { _, _ ->
+                val code = input.text?.toString().orEmpty()
+                val (ok, msg) = container.prefsStore.activateProCode(code)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                if (ok) {
+                    refreshStatus()
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 }

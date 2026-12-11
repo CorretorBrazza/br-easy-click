@@ -30,7 +30,7 @@ class AppContainer(context: Context) {
     val dailyCounter = DailyCounter(appContext)
 
     private val planProvider: () -> Plan = {
-        if (prefsStore.isDebugPaid()) Plan.PAID else _plan.value
+        if (prefsStore.isDebugPaid() || prefsStore.isProActive()) Plan.PAID else _plan.value
     }
 
     val macroRepository = MacroRepository(
