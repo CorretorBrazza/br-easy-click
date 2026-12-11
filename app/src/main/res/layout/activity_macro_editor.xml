@@ -49,7 +49,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="Gatilho" />
+            android:text="Quando começar?" />
 
         <Spinner
             android:id="@+id/spinnerTrigger"
@@ -60,14 +60,14 @@
             android:id="@+id/inputTriggerText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Texto do gatilho (se usar)"
+            android:hint="Texto que deve aparecer"
             android:inputType="text" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Passos"
+            android:text="Ações"
             android:textStyle="bold"
             android:textSize="16sp" />
 
@@ -89,7 +89,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Abrir overlay (captura)" />
+            android:text="Abrir painel flutuante" />
 
         <TextView
             android:id="@+id/textEditorStatus"

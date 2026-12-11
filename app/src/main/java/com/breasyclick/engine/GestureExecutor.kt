@@ -49,6 +49,9 @@ class GestureExecutor(private val screen: ScreenMetrics) {
             }
 
             is Action.IfElse -> GestureResult.Success
+
+            // Essas ações são tratadas pelo AutomationEngine (precisam de delay/espera).
+            is Action.Wait, is Action.WaitText -> GestureResult.Success
         }
     }
 }

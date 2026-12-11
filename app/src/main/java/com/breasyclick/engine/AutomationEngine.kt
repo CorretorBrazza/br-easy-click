@@ -42,25 +42,9 @@ class AutomationEngine(
     private var armedLastFireTs: Long = 0L
 
     fun start(macro: Macro): StartResult {
-        when (val v = validate(macro)) {
-            is MacroValidator.Result.Error -> return StartResult.Invalid(v.reason)
-            is MacroValidator.Result.Warn -> Timber.w("Macro warn: %s", v.reason)
-            MacroValidator.Result.Ok -> Unit
-        }
-        if (!screen.isReady()) return StartResult.Invalid("MÃ©tricas de tela indisponÃ­veis")
-        if (!BridgeRegistry.isConnected.value) return StartResult.ServiceNotReady
-
-        if (!counter.canExecute(planProvider())) {
-            return StartResult.LimitReached(
-                remaining = counter.remainingToday(planProvider()),
-                canWatchReward = counter.canWatchReward(planProvider())
-            )
-        }
-        if (!counter.tryConsume(planProvider())) {
-            return StartResult.LimitReached(
-                remaining = counter.remainingToday(planProvider()),
-                canWatchReward = counter.canWatchReward(planProvider())
-            )
+        when (val check = preflight(macro)) {
+            StartResult.Started -> Unit
+            else -> return check
         }
 
         job?.cancel()
@@ -68,8 +52,48 @@ class AutomationEngine(
         return StartResult.Started
     }
 
-    /** Arma uma macro cujo trigger Ã© OnTextAppear. Poll apenas quando app alvo em foreground. */
-    fun arm(macro: Macro) {
+    /**
+     * Ponto único de entrada da interface: executa na hora (gatilho manual) ou
+     * fica aguardando o texto aparecer (gatilho por texto).
+     */
+    fun startOrArm(macro: Macro): StartResult {
+        if (macro.startTrigger !is Trigger.OnTextAppear) return start(macro)
+        when (val check = preflight(macro, consume = false)) {
+            StartResult.Started -> Unit
+            else -> return check
+        }
+        arm(macro)
+        return StartResult.Started
+    }
+
+    private fun preflight(macro: Macro, consume: Boolean = true): StartResult {
+        when (val v = validate(macro)) {
+            is MacroValidator.Result.Error -> return StartResult.Invalid(v.reason)
+            is MacroValidator.Result.Warn -> Timber.w("Macro warn: %s", v.reason)
+            MacroValidator.Result.Ok -> Unit
+        }
+        if (!screen.isReady()) return StartResult.Invalid("Métricas de tela indisponíveis")
+        if (!BridgeRegistry.isConnected.value) return StartResult.ServiceNotReady
+
+        val plan = planProvider()
+        if (consume) {
+            if (!counter.tryConsume(plan)) {
+                return StartResult.LimitReached(
+                    remaining = counter.remainingToday(plan),
+                    canWatchReward = counter.canWatchReward(plan)
+                )
+            }
+        } else if (!counter.canExecute(plan)) {
+            return StartResult.LimitReached(
+                remaining = counter.remainingToday(plan),
+                canWatchReward = counter.canWatchReward(plan)
+            )
+        }
+        return StartResult.Started
+    }
+
+    /** Arma uma macro cujo trigger é OnTextAppear. Poll apenas quando app alvo em foreground. */
+    private fun arm(macro: Macro) {
         val trigger = macro.startTrigger as? Trigger.OnTextAppear ?: return
         armedJob?.cancel()
         armedJob = scope.launch {
@@ -187,7 +211,7 @@ class AutomationEngine(
         val timeout = step.timeoutMs ?: defaultTimeout(step)
 
         _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.WAITING_TARGET_FOREGROUND, iter)
-        if (!waitForForeground(bridge, macro.targetPackage, maxOf(timeout, 10_000L))) {
+        if (!waitForForeground(bridge, macro.targetPackage, maxOf(timeout, 15_000L))) {
             return applyFailure(step, RunState.Error.TargetNotForeground(macro.id))
         }
 
@@ -203,26 +227,54 @@ class AutomationEngine(
         }
         if (!condOk) return applyFailure(step, RunState.Error.Timeout(macro.id, idx))
 
+        var attempt = 0
+        var lastError: RunState.Error? = null
+
+        when (val action = step.action) {
+            is Action.Wait -> {
+                _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.EXECUTING_ACTION, iter)
+                delay(action.ms.coerceAtLeast(0L))
+                _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.POST_DELAY, iter)
+                step.postDelayMs?.let { delay(it) }
+                return StepOutcome.Ok
+            }
+
+            is Action.WaitText -> {
+                _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.EXECUTING_ACTION, iter)
+                val ok = waitForText(
+                    bridge = bridge,
+                    query = action.query,
+                    ms = action.timeoutMs.coerceAtLeast(1L),
+                    wantPresent = !action.absent
+                )
+                if (!ok) return applyFailure(step, RunState.Error.Timeout(macro.id, idx))
+                _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.POST_DELAY, iter)
+                step.postDelayMs?.let { delay(it) }
+                return StepOutcome.Ok
+            }
+
+            is Action.IfElse -> {
+                val branchSteps = selectIfElseBranch(bridge, action)
+                for ((bIdx, bStep) in branchSteps.withIndex()) {
+                    if (!currentCoroutineContext().isActive) return StepOutcome.Cancelled
+                    when (val outcome = runStep(macro, bStep, bIdx, iter)) {
+                        StepOutcome.Ok, StepOutcome.Skip -> Unit
+                        is StepOutcome.JumpTo -> Unit
+                        StepOutcome.Cancelled -> return StepOutcome.Cancelled
+                        is StepOutcome.StopWithError -> if (macro.stopOnError) return outcome
+                    }
+                }
+                _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.POST_DELAY, iter)
+                step.postDelayMs?.let { delay(it) }
+                return StepOutcome.Ok
+            }
+
+            else -> Unit
+        }
+
         val maxAttempts = when (val f = step.onFailure) {
             is FailurePolicy.Retry -> (f.n + 1).coerceAtLeast(1)
             else -> 1
-        }
-        var attempt = 0
-        var lastError: RunState.Error? = null
-        if (step.action is Action.IfElse) {
-            val branchSteps = selectIfElseBranch(bridge, step.action)
-            for ((bIdx, bStep) in branchSteps.withIndex()) {
-                if (!currentCoroutineContext().isActive) return StepOutcome.Cancelled
-                when (val outcome = runStep(macro, bStep, bIdx, iter)) {
-                    StepOutcome.Ok, StepOutcome.Skip -> Unit
-                    is StepOutcome.JumpTo -> Unit
-                    StepOutcome.Cancelled -> return StepOutcome.Cancelled
-                    is StepOutcome.StopWithError -> if (macro.stopOnError) return outcome
-                }
-            }
-            _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.POST_DELAY, iter)
-            step.postDelayMs?.let { delay(it) }
-            return StepOutcome.Ok
         }
         while (attempt < maxAttempts && currentCoroutineContext().isActive) {
             attempt++
@@ -266,9 +318,12 @@ class AutomationEngine(
         is FailurePolicy.GotoStep -> StepOutcome.JumpTo(f.stepIndex)
     }
 
-    private fun defaultTimeout(step: Step): Long = when (step.condition) {
-        is Condition.TextAppear, is Condition.TextDisappear -> 15_000
-        else -> 5_000
+    private fun defaultTimeout(step: Step): Long = when (val action = step.action) {
+        is Action.WaitText -> action.timeoutMs
+        else -> when (step.condition) {
+            is Condition.TextAppear, is Condition.TextDisappear -> 15_000
+            else -> 5_000
+        }
     }
 
     private suspend fun waitForForeground(

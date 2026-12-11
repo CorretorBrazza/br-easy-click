@@ -3,6 +3,7 @@ package com.breasyclick.data
 import com.breasyclick.billing.Limits
 import com.breasyclick.model.Macro
 import com.breasyclick.model.Plan
+import com.breasyclick.util.MacroMigration
 import com.breasyclick.util.MacroValidator
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -45,11 +46,13 @@ class MacroRepository(
 
     fun importFromJson(raw: String): Int {
         val trimmed = raw.trim()
-        val list: List<Macro> = if (trimmed.startsWith("[")) {
+        val decoded: List<Macro> = if (trimmed.startsWith("[")) {
             jsonCodec.decodeFromString(trimmed)
         } else {
             listOf(jsonCodec.decodeFromString(trimmed))
         }
+        // Aceita exportações antigas (schema 1) e converte para o modelo atual.
+        val list = MacroMigration.upgrade(decoded)
         var imported = 0
         for (m in list) {
             val res = save(m)

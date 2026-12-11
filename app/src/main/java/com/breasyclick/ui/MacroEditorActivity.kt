@@ -4,7 +4,9 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.provider.Settings
+import android.view.LayoutInflater
 import android.view.View
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -21,16 +23,16 @@ import com.breasyclick.App
 import com.breasyclick.R
 import com.breasyclick.data.SaveResult
 import com.breasyclick.model.Action
+import com.breasyclick.model.Branch
 import com.breasyclick.model.Condition
-import com.breasyclick.model.FailurePolicy
 import com.breasyclick.model.GlobalKind
 import com.breasyclick.model.Macro
-import com.breasyclick.model.MatchMode
 import com.breasyclick.model.Step
-import com.breasyclick.model.TextQuery
 import com.breasyclick.model.Trigger
 import com.breasyclick.overlay.CaptureBus
 import com.breasyclick.overlay.OverlayService
+import com.breasyclick.util.Apps
+import com.breasyclick.util.StepDescriber
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -61,8 +63,15 @@ class MacroEditorActivity : AppCompatActivity() {
         triggerSpinner.adapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_dropdown_item,
-            listOf("Manual", "Ao aparecer texto")
+            arrayOf("Quando eu apertar ▶", "Quando aparecer um texto")
         )
+        triggerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                triggerTextInput.visibility = if (position == 1) View.VISIBLE else View.GONE
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
 
         findViewById<Button>(R.id.btnPickApp).setOnClickListener { showAppPicker() }
         findViewById<Button>(R.id.btnAddStep).setOnClickListener { showAddStepDialog() }
@@ -106,25 +115,35 @@ class MacroEditorActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 CaptureBus.capture.collect { point ->
                     if (point == null) return@collect
+
+                    val capturedPkg = point.packageName
+                    if (capturedPkg != null && capturedPkg.isNotBlank()) {
+                        if (packageInput.text.isNullOrBlank()) {
+                            packageInput.setText(capturedPkg)
+                            if (nameInput.text.isNullOrBlank()) {
+                                nameInput.setText("Rotina ${Apps.label(packageManager, capturedPkg)}")
+                            }
+                        }
+                    }
+
                     val idx = pendingCaptureStepIndex
                     if (idx != null && idx in steps.indices) {
                         val step = steps[idx]
                         val action = step.action
                         if (action is Action.TapPoint) {
                             steps[idx] = step.copy(action = action.copy(xPct = point.xPct, yPct = point.yPct))
-                            statusText.text = "Ponto capturado: %.3f, %.3f".format(point.xPct, point.yPct)
+                            statusText.text = "Ponto marcado!"
                             renderSteps()
                         }
                     } else {
-                        // Se não há passo pendente, cria um novo passo de tap no ponto capturado.
+                        // Sem passo pendente: cria uma nova ação de toque no ponto capturado.
                         steps.add(
                             Step(
                                 name = "Toque ${steps.size + 1}",
-                                condition = Condition.None,
                                 action = Action.TapPoint(xPct = point.xPct, yPct = point.yPct)
                             )
                         )
-                        statusText.text = "Passo de toque criado: %.3f, %.3f".format(point.xPct, point.yPct)
+                        statusText.text = "Ação de toque criada."
                         renderSteps()
                     }
                     pendingCaptureStepIndex = null
@@ -140,83 +159,178 @@ class MacroEditorActivity : AppCompatActivity() {
         val apps = pm.queryIntentActivities(intent, 0)
             .mapNotNull { it.activityInfo?.applicationInfo }
             .distinctBy { it.packageName }
-            .sortedBy { pm.getApplicationLabel(it).toString().lowercase() }
+            .sortedBy { Apps.label(pm, it.packageName).lowercase() }
 
-        val labels = apps.map {
-            val name = pm.getApplicationLabel(it).toString()
-            "$name\n${it.packageName}"
-        }.toTypedArray()
+        if (apps.isEmpty()) {
+            BigDialogs.toast(this, "Nenhum aplicativo encontrado.")
+            return
+        }
 
-        AlertDialog.Builder(this)
-            .setTitle("Escolher app alvo")
-            .setItems(labels) { _, which ->
-                val app = apps[which]
+        val choices = apps.map { app ->
+            BigDialogs.Choice(
+                title = Apps.label(pm, app.packageName),
+                subtitle = app.packageName
+            ) {
                 if (app.category == ApplicationInfo.CATEGORY_GAME) {
-                    Toast.makeText(this, "BR Easy Click não é destinado a jogos.", Toast.LENGTH_LONG).show()
-                    return@setItems
-                }
-                if (app.category == ApplicationInfo.CATEGORY_UNDEFINED) {
-                    Toast.makeText(this, "Aviso: não foi possível confirmar a categoria deste app.", Toast.LENGTH_SHORT).show()
-                }
-                packageInput.setText(app.packageName)
-                if (nameInput.text.isNullOrBlank()) {
-                    nameInput.setText("Macro ${pm.getApplicationLabel(app)}")
+                    BigDialogs.toast(this, "O BR Easy Click não é destinado a jogos.")
+                } else {
+                    if (app.category == ApplicationInfo.CATEGORY_UNDEFINED) {
+                        BigDialogs.toast(this, "Aviso: não foi possível confirmar a categoria deste app.")
+                    }
+                    packageInput.setText(app.packageName)
+                    if (nameInput.text.isNullOrBlank()) {
+                        nameInput.setText("Rotina ${Apps.label(pm, app.packageName)}")
+                    }
                 }
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        }
+        BigDialogs.choices(this, "Escolha o aplicativo", choices).show()
     }
 
     private fun showAddStepDialog() {
-        val options = arrayOf(
-            "Toque por ponto (capturar)",
-            "Aguardar texto na tela (condição)",
-            "Aguardar delay (ms)",
-            "Toque em nó por texto",
-            "Ação global (Voltar/Home/Notificações)",
-            "Opções Avançadas (If / Else)"
+        BigDialogs.choices(
+            this,
+            "O que a rotina deve fazer?",
+            listOf(
+                BigDialogs.Choice("Tocar na tela", "Marque um ponto no aplicativo") { addTapPointStep() },
+                BigDialogs.Choice("Tocar em um texto", "Ex.: botão \"Aceitar\"") { promptTapNode() },
+                BigDialogs.Choice("Esperar um tempo", "Pausa antes da próxima ação") { promptWait() },
+                BigDialogs.Choice("Esperar um texto", "Continua quando o texto aparecer ou sumir") { chooseWaitText() },
+                BigDialogs.Choice("Deslizar na tela", "Rolar para cima, baixo ou para os lados") { chooseSwipe() },
+                BigDialogs.Choice("Botão do celular", "Voltar, tela inicial ou notificações") { chooseGlobal() },
+                BigDialogs.Choice("Regra \"Se...\"", "Fazer algo só se um texto aparecer") { showIfElseBuilderDialog() }
+            )
+        ).show()
+    }
+
+    private fun addTapPointStep() {
+        val step = Step(
+            name = "Toque ${steps.size + 1}",
+            action = Action.TapPoint(xPct = 0.5f, yPct = 0.5f)
         )
-        AlertDialog.Builder(this)
-            .setTitle("Adicionar passo")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> addTapPointStep()
-                    1 -> promptText("Texto a aguardar") { text ->
-                        steps.add(Step(name = "Aguardar texto", condition = Condition.TextAppear(TextQuery(text)), action = Action.TapPoint(0.5f, 0.5f, captureW = null, captureH = null), timeoutMs = 15000))
-                        renderSteps()
-                        editStepActionForTap(steps.lastIndex)
-                    }
-                    2 -> promptNumber("Delay (ms)", "1000") { ms ->
-                        steps.add(Step(name = "Delay ${ms}ms", condition = Condition.Delay(ms), action = Action.TapPoint(0.5f, 0.5f)))
-                        // delay-only step: use a no-op tap? Better represent as delay+tap; keep simple: ask for tap after
-                        renderSteps()
-                        Toast.makeText(this, "Passo de delay criado. Edite a ação se precisar.", Toast.LENGTH_SHORT).show()
-                    }
-                    3 -> promptText("Texto do nó para clicar") { text ->
-                        steps.add(Step(name = "Clicar nó", condition = Condition.None, action = Action.TapNode(TextQuery(text))))
-                        renderSteps()
-                    }
-                    4 -> showGlobalActionPicker()
-                    5 -> showIfElseBuilderDialog()
-                }
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        steps.add(step)
+        renderSteps()
+        BigDialogs.confirm(
+            this,
+            "Marcar o ponto agora?",
+            "O painel flutuante vai abrir. Arraste o marcador até o lugar do toque e solte.",
+            "Marcar agora"
+        ) {
+            captureForStep(steps.indexOfFirst { it.id == step.id })
+        }.show()
+    }
+
+    private fun promptTapNode() {
+        BigDialogs.promptText(this, "Texto para tocar", "Ex.: Aceitar", "") { text ->
+            addStep(
+                Step(
+                    name = "Tocar em \"$text\"",
+                    action = Action.TapNode(StepDescriber.query(text))
+                )
+            )
+        }.show()
+    }
+
+    private fun promptWait() {
+        BigDialogs.promptNumber(this, "Quanto tempo esperar?", "Segundos (ex.: 2)", 2L) { seconds ->
+            val ms = (seconds * 1000L).coerceAtLeast(100L)
+            addStep(Step(name = "Esperar ${seconds}s", action = Action.Wait(ms)))
+        }.show()
+    }
+
+    private fun chooseWaitText() {
+        BigDialogs.choices(
+            this,
+            "Esperar o texto...",
+            listOf(
+                BigDialogs.Choice("Aparecer na tela") { promptWaitText(absent = false) },
+                BigDialogs.Choice("Sumir da tela") { promptWaitText(absent = true) }
+            )
+        ).show()
+    }
+
+    private fun promptWaitText(absent: Boolean) {
+        val verb = if (absent) "sumir" else "aparecer"
+        BigDialogs.promptText(this, "Texto que deve $verb", "Ex.: Carregando", "") { text ->
+            BigDialogs.promptNumber(this, "Tempo máximo (segundos)", "Ex.: 15", 15L) { seconds ->
+                val timeout = (seconds * 1000L).coerceAtLeast(1000L)
+                addStep(
+                    Step(
+                        name = "Esperar \"$text\" $verb",
+                        action = Action.WaitText(
+                            query = StepDescriber.query(text),
+                            timeoutMs = timeout,
+                            absent = absent
+                        )
+                    )
+                )
+            }.show()
+        }.show()
+    }
+
+    private fun chooseSwipe() {
+        showSwipePicker { label, x1, y1, x2, y2 ->
+            addStep(
+                Step(
+                    name = "Deslizar para $label",
+                    action = Action.Swipe(x1, y1, x2, y2, durationMs = 400)
+                )
+            )
+        }
+    }
+
+    private fun showSwipePicker(onPick: (String, Float, Float, Float, Float) -> Unit) {
+        BigDialogs.choices(
+            this,
+            "Deslizar para...",
+            listOf(
+                BigDialogs.Choice("Cima", "Rolar a tela para cima") { onPick("cima", 0.5f, 0.7f, 0.5f, 0.3f) },
+                BigDialogs.Choice("Baixo", "Rolar a tela para baixo") { onPick("baixo", 0.5f, 0.3f, 0.5f, 0.7f) },
+                BigDialogs.Choice("Esquerda") { onPick("esquerda", 0.8f, 0.5f, 0.2f, 0.5f) },
+                BigDialogs.Choice("Direita") { onPick("direita", 0.2f, 0.5f, 0.8f, 0.5f) }
+            )
+        ).show()
+    }
+
+    private fun chooseGlobal() {
+        showGlobalPicker { kind, label ->
+            addStep(Step(name = label, action = Action.Global(kind)))
+        }
+    }
+
+    private fun showGlobalPicker(onPick: (GlobalKind, String) -> Unit) {
+        BigDialogs.choices(
+            this,
+            "Qual botão do celular?",
+            listOf(
+                BigDialogs.Choice("Voltar", "Volta para a tela anterior") { onPick(GlobalKind.BACK, "Voltar") },
+                BigDialogs.Choice("Tela inicial", "Vai para a tela inicial") { onPick(GlobalKind.HOME, "Ir para a tela inicial") },
+                BigDialogs.Choice("Notificações", "Abre as notificações") { onPick(GlobalKind.NOTIFICATIONS, "Abrir notificações") }
+            )
+        ).show()
     }
 
     private fun showIfElseBuilderDialog() {
-        val branches = mutableListOf<com.breasyclick.model.Branch>()
+        val branches = mutableListOf<Branch>()
         val elseSteps = mutableListOf<Step>()
 
         fun promptBranch() {
             val condSpinner = Spinner(this).apply {
-                adapter = ArrayAdapter(this@MacroEditorActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("Texto aparece", "Texto NÃO aparece"))
+                adapter = ArrayAdapter(
+                    this@MacroEditorActivity,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    arrayOf("Texto aparece", "Texto NÃO aparece")
+                )
             }
             val condInput = EditText(this).apply { hint = "Texto da condição (ex: Aceitar)" }
             val actionSpinner = Spinner(this).apply {
-                adapter = ArrayAdapter(this@MacroEditorActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("Clicar no texto", "Voltar (BACK)", "Home"))
+                adapter = ArrayAdapter(
+                    this@MacroEditorActivity,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    arrayOf("Tocar no texto", "Voltar", "Tela inicial", "Esperar 1 segundo")
+                )
             }
-            val clickInput = EditText(this).apply { hint = "Texto para clicar (vazio = mesmo da condição)" }
+            val clickInput = EditText(this).apply { hint = "Texto para tocar (vazio = mesmo da condição)" }
             val layout = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(48, 24, 48, 8)
@@ -225,51 +339,45 @@ class MacroEditorActivity : AppCompatActivity() {
                 addView(actionSpinner)
                 addView(clickInput)
             }
-            fun buildBranch(): com.breasyclick.model.Branch? {
+
+            fun buildBranch(): Branch? {
                 val condText = condInput.text.toString().trim()
                 if (condText.isEmpty()) return null
                 val cond = if (condSpinner.selectedItemPosition == 1) {
-                    Condition.TextDisappear(TextQuery(condText))
+                    Condition.TextDisappear(StepDescriber.query(condText))
                 } else {
-                    Condition.TextAppear(TextQuery(condText))
+                    Condition.TextAppear(StepDescriber.query(condText))
                 }
                 val action = when (actionSpinner.selectedItemPosition) {
                     1 -> Action.Global(GlobalKind.BACK)
                     2 -> Action.Global(GlobalKind.HOME)
+                    3 -> Action.Wait(1000)
                     else -> {
                         val target = clickInput.text.toString().trim().ifEmpty { condText }
-                        Action.TapNode(TextQuery(target))
+                        Action.TapNode(StepDescriber.query(target))
                     }
                 }
-                return com.breasyclick.model.Branch(
+                return Branch(
                     condition = cond,
-                    steps = listOf(Step(name = "Ação If/Else", condition = Condition.None, action = action))
+                    steps = listOf(Step(name = "Regra", action = action))
                 )
             }
-            val title = if (branches.isEmpty()) "IF (Condição)" else "ELSE IF (Senão se)"
+
+            val title = if (branches.isEmpty()) "Quando..." else "Senão, quando..."
             AlertDialog.Builder(this)
                 .setTitle(title)
                 .setView(layout)
-                .setPositiveButton("Adicionar + outro") { _, _ ->
+                .setPositiveButton("Adicionar outra regra") { _, _ ->
                     buildBranch()?.let { branches.add(it) }
                     promptBranch()
                 }
-                .setNeutralButton("Concluir (ou Else)") { _, _ ->
+                .setNeutralButton("Concluir") { _, _ ->
                     buildBranch()?.let { branches.add(it) }
-                    if (branches.isEmpty()) return@setNeutralButton
-                    promptText("ELSE (opcional): texto para clicar se nenhum bater") { elseText ->
-                        if (elseText.isNotBlank()) {
-                            elseSteps.add(Step(name = "Else clicar $elseText", condition = Condition.None, action = Action.TapNode(TextQuery(elseText))))
-                        }
-                        steps.add(
-                            Step(
-                                name = "If/Else (${branches.size} ramos)",
-                                condition = Condition.None,
-                                action = Action.IfElse(branches = branches, elseSteps = elseSteps)
-                            )
-                        )
-                        renderSteps()
+                    if (branches.isEmpty()) {
+                        BigDialogs.toast(this, "Preencha o texto da condição.")
+                        return@setNeutralButton
                     }
+                    askIfElseFallback(branches, elseSteps)
                 }
                 .setNegativeButton("Cancelar", null)
                 .show()
@@ -277,47 +385,232 @@ class MacroEditorActivity : AppCompatActivity() {
         promptBranch()
     }
 
-    private fun addTapPointStep() {
-        val step = Step(
-            name = "Toque ${steps.size + 1}",
-            condition = Condition.None,
-            action = Action.TapPoint(xPct = 0.5f, yPct = 0.5f)
-        )
-        steps.add(step)
-        renderSteps()
-        val idx = steps.lastIndex
-        AlertDialog.Builder(this)
-            .setTitle("Ponto de toque")
-            .setMessage("Você pode capturar a posição agora pelo overlay ou ajustar depois.")
-            .setPositiveButton("Capturar agora") { _, _ -> captureForStep(idx) }
-            .setNegativeButton("Depois", null)
-            .show()
+    private fun askIfElseFallback(branches: MutableList<Branch>, elseSteps: MutableList<Step>) {
+        BigDialogs.choices(
+            this,
+            "Se nenhuma regra acontecer...",
+            listOf(
+                BigDialogs.Choice("Não fazer nada") { commitIfElse(branches, elseSteps) },
+                BigDialogs.Choice("Tocar em um texto", "Ex.: botão Cancelar") {
+                    BigDialogs.promptText(this, "Texto para tocar no \"senão\"", "Ex.: Cancelar", "") { text ->
+                        elseSteps.add(
+                            Step(
+                                name = "Senão: tocar em \"$text\"",
+                                action = Action.TapNode(StepDescriber.query(text))
+                            )
+                        )
+                        commitIfElse(branches, elseSteps)
+                    }.show()
+                }
+            )
+        ).show()
     }
 
-    private fun editStepActionForTap(index: Int) {
+    private fun commitIfElse(branches: List<Branch>, elseSteps: List<Step>) {
+        val extra = if (elseSteps.isEmpty()) "" else " + senão"
+        addStep(
+            Step(
+                name = "Regra (${branches.size} condição(ões)$extra)",
+                action = Action.IfElse(branches = branches.toList(), elseSteps = elseSteps.toList())
+            )
+        )
+    }
+
+    private fun showEditStepDialog(index: Int) {
         val step = steps.getOrNull(index) ?: return
-        AlertDialog.Builder(this)
-            .setTitle("Ação do passo")
-            .setMessage("Defina a ação após a condição.")
-            .setPositiveButton("Capturar toque") { _, _ -> captureForStep(index) }
-            .setNeutralButton("Clicar nó por texto") { _, _ ->
-                promptText("Texto do nó") { text ->
-                    steps[index] = step.copy(action = Action.TapNode(TextQuery(text)))
-                    renderSteps()
+        val choices = mutableListOf<BigDialogs.Choice>()
+
+        when (val current = step.action) {
+            is Action.TapPoint -> choices += BigDialogs.Choice("Marcar um novo ponto", "Abre o marcador na tela") {
+                captureForStep(steps.indexOfFirst { it.id == step.id })
+            }
+
+            is Action.TapNode -> choices += BigDialogs.Choice("Trocar o texto", "Hoje: \"${current.query.value}\"") {
+                BigDialogs.promptText(this, "Texto para tocar", "Ex.: Aceitar", current.query.value) { text ->
+                    updateStep(step) {
+                        it.copy(name = "Tocar em \"$text\"", action = Action.TapNode(StepDescriber.query(text)))
+                    }
+                }.show()
+            }
+
+            is Action.Wait -> choices += BigDialogs.Choice(
+                "Mudar o tempo",
+                "Hoje: ${StepDescriber.describeAction(current)}"
+            ) {
+                BigDialogs.promptNumber(
+                    this,
+                    "Segundos de espera",
+                    "Ex.: 2",
+                    (current.ms / 1000L).coerceAtLeast(1L)
+                ) { seconds ->
+                    val ms = (seconds * 1000L).coerceAtLeast(100L)
+                    updateStep(step) { it.copy(name = "Esperar ${seconds}s", action = Action.Wait(ms)) }
+                }.show()
+            }
+
+            is Action.WaitText -> {
+                val verb = if (current.absent) "sumir" else "aparecer"
+                choices += BigDialogs.Choice("Trocar o texto", "Hoje: \"${current.query.value}\"") {
+                    BigDialogs.promptText(this, "Texto que deve $verb", "Ex.: Carregando", current.query.value) { text ->
+                        updateStep(step) {
+                            it.copy(
+                                name = "Esperar \"$text\" $verb",
+                                action = current.copy(query = StepDescriber.query(text))
+                            )
+                        }
+                    }.show()
+                }
+                choices += BigDialogs.Choice("Mudar o tempo máximo", "Hoje: ${current.timeoutMs / 1000L}s") {
+                    BigDialogs.promptNumber(
+                        this,
+                        "Tempo máximo (segundos)",
+                        "Ex.: 15",
+                        (current.timeoutMs / 1000L).coerceAtLeast(1L)
+                    ) { seconds ->
+                        val timeout = (seconds * 1000L).coerceAtLeast(1000L)
+                        updateStep(step) { it.copy(action = current.copy(timeoutMs = timeout)) }
+                    }.show()
                 }
             }
-            .setNegativeButton("Manter", null)
-            .show()
+
+            is Action.Swipe -> choices += BigDialogs.Choice(
+                "Mudar a direção",
+                "Hoje: ${StepDescriber.describeAction(current)}"
+            ) {
+                showSwipePicker { label, x1, y1, x2, y2 ->
+                    updateStep(step) {
+                        it.copy(
+                            name = "Deslizar para $label",
+                            action = Action.Swipe(x1, y1, x2, y2, durationMs = 400)
+                        )
+                    }
+                }
+            }
+
+            is Action.Global -> choices += BigDialogs.Choice(
+                "Trocar o botão",
+                "Hoje: ${StepDescriber.describeAction(current)}"
+            ) {
+                showGlobalPicker { kind, label ->
+                    updateStep(step) { it.copy(name = label, action = Action.Global(kind)) }
+                }
+            }
+
+            is Action.IfElse -> choices += BigDialogs.Choice("Recriar a regra", "Apaga esta regra e cria outra") {
+                removeStep(step)
+                showIfElseBuilderDialog()
+            }
+        }
+
+        if (choices.isEmpty()) {
+            BigDialogs.toast(this, "Esta ação não pode ser editada aqui.")
+            return
+        }
+        BigDialogs.choices(this, "Editar ação ${index + 1}", choices).show()
+    }
+
+    private fun addStep(step: Step) {
+        steps.add(step)
+        renderSteps()
+    }
+
+    private fun updateStep(original: Step, transform: (Step) -> Step) {
+        val i = steps.indexOfFirst { it.id == original.id }
+        if (i < 0) return
+        steps[i] = transform(steps[i])
+        renderSteps()
+    }
+
+    private fun removeStep(step: Step) {
+        steps.removeAll { it.id == step.id }
+        renderSteps()
+    }
+
+    private fun renderSteps() {
+        stepsContainer.removeAllViews()
+        if (steps.isEmpty()) {
+            stepsContainer.addView(
+                TextView(this).apply {
+                    text = "Nenhuma ação ainda. Toque em \"Adicionar ação\"."
+                    textSize = 16f
+                    setPadding(0, BigDialogs.dp(this@MacroEditorActivity, 8), 0, 0)
+                }
+            )
+            return
+        }
+
+        val inflater = LayoutInflater.from(this)
+        steps.forEachIndexed { index, step ->
+            val item = inflater.inflate(R.layout.item_step, stepsContainer, false)
+            item.findViewById<TextView>(R.id.txtStepTitle).text = "${index + 1}. ${stepTitle(step)}"
+            item.findViewById<TextView>(R.id.txtStepDetail).text = StepDescriber.describe(step)
+
+            val edit = item.findViewById<Button>(R.id.btnEditStep)
+            if (step.action is Action.TapPoint) {
+                edit.text = "Marcar ponto"
+                edit.setOnClickListener { captureForStep(steps.indexOfFirst { it.id == step.id }) }
+            } else {
+                edit.text = "Editar"
+                edit.setOnClickListener { showEditStepDialog(steps.indexOfFirst { it.id == step.id }) }
+            }
+
+            item.findViewById<Button>(R.id.btnMoveUp).apply {
+                isEnabled = index > 0
+                setOnClickListener {
+                    val i = steps.indexOfFirst { it.id == step.id }
+                    if (i > 0) {
+                        val moved = steps.removeAt(i)
+                        steps.add(i - 1, moved)
+                        renderSteps()
+                    }
+                }
+            }
+            item.findViewById<Button>(R.id.btnMoveDown).apply {
+                isEnabled = index < steps.lastIndex
+                setOnClickListener {
+                    val i = steps.indexOfFirst { it.id == step.id }
+                    if (i >= 0 && i < steps.lastIndex) {
+                        val moved = steps.removeAt(i)
+                        steps.add(i + 1, moved)
+                        renderSteps()
+                    }
+                }
+            }
+            item.findViewById<Button>(R.id.btnDeleteStep).setOnClickListener {
+                BigDialogs.confirm(
+                    this,
+                    "Remover esta ação?",
+                    StepDescriber.describe(step),
+                    "Remover"
+                ) { removeStep(step) }.show()
+            }
+
+            stepsContainer.addView(item)
+        }
+    }
+
+    private fun stepTitle(step: Step): String {
+        step.name?.takeIf { it.isNotBlank() }?.let { return it }
+        return when (val action = step.action) {
+            is Action.TapPoint -> "Tocar na tela"
+            is Action.TapNode -> "Tocar em \"${action.query.value}\""
+            is Action.Swipe -> StepDescriber.describeAction(action)
+            is Action.Global -> StepDescriber.describeAction(action)
+            is Action.Wait -> StepDescriber.describeAction(action)
+            is Action.WaitText -> "Esperar um texto"
+            is Action.IfElse -> "Regra condicional"
+        }
     }
 
     private fun captureForStep(index: Int) {
+        if (index !in steps.indices) return
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Conceda a permissão de sobreposição.", Toast.LENGTH_SHORT).show()
+            BigDialogs.toast(this, "Conceda a permissão de sobreposição.")
             startActivity(Intent(this, PermissionOnboardingActivity::class.java))
             return
         }
         pendingCaptureStepIndex = index
-        statusText.text = "Modo captura: posicione o marcador no overlay e solte."
+        statusText.text = "Modo captura: arraste o marcador no aplicativo e solte."
         OverlayService.startCapture(this)
         // Leva o usuário para fora do app para posicionar o marcador no app alvo.
         moveTaskToBack(true)
@@ -325,181 +618,21 @@ class MacroEditorActivity : AppCompatActivity() {
 
     private fun startOverlayForCapture() {
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Conceda a permissão de sobreposição.", Toast.LENGTH_SHORT).show()
+            BigDialogs.toast(this, "Conceda a permissão de sobreposição.")
             startActivity(Intent(this, PermissionOnboardingActivity::class.java))
             return
         }
         pendingCaptureStepIndex = null
         OverlayService.startCapture(this)
-        Toast.makeText(this, "Overlay iniciado em modo captura.", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun showGlobalActionPicker() {
-        val kinds = GlobalKind.values()
-        val labels = arrayOf("Voltar (BACK)", "Home", "Notificações")
-        AlertDialog.Builder(this)
-            .setTitle("Ação global")
-            .setItems(labels) { _, which ->
-                steps.add(Step(name = "Global ${kinds[which].name}", condition = Condition.None, action = Action.Global(kinds[which])))
-                renderSteps()
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
-
-    private fun promptText(title: String, onOk: (String) -> Unit) {
-        val input = EditText(this)
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(input)
-            .setPositiveButton("OK") { _, _ ->
-                val v = input.text?.toString()?.trim().orEmpty()
-                if (v.isNotEmpty()) onOk(v) else Toast.makeText(this, "Valor vazio.", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
-
-    private fun promptNumber(title: String, default: String, onOk: (Long) -> Unit) {
-        val input = EditText(this).apply {
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(default)
-        }
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(input)
-            .setPositiveButton("OK") { _, _ ->
-                val v = input.text?.toString()?.toLongOrNull()
-                if (v != null && v >= 0) onOk(v) else Toast.makeText(this, "Número inválido.", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
-
-    private fun renderSteps() {
-        stepsContainer.removeAllViews()
-        if (steps.isEmpty()) {
-            val tv = TextView(this).apply { text = "Nenhum passo. Adicione um passo ou capture um ponto." }
-            stepsContainer.addView(tv)
-            return
-        }
-        steps.forEachIndexed { index, step ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, 16, 0, 16)
-            }
-            val title = TextView(this).apply {
-                text = "${index + 1}. ${step.name ?: "Passo"}"
-                textSize = 15f
-            }
-            val detail = TextView(this).apply {
-                text = describeStep(step)
-                textSize = 12f
-            }
-            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val btnCapture = Button(this).apply {
-                text = "Capturar"
-                visibility = if (step.action is Action.TapPoint) View.VISIBLE else View.GONE
-                setOnClickListener { captureForStep(index) }
-            }
-            val btnEdit = Button(this).apply {
-                text = "Editar"
-                setOnClickListener { showEditStepDialog(index) }
-            }
-            val btnUp = Button(this).apply {
-                text = "↑"
-                isEnabled = index > 0
-                setOnClickListener {
-                    if (index > 0) {
-                        val s = steps.removeAt(index)
-                        steps.add(index - 1, s)
-                        renderSteps()
-                    }
-                }
-            }
-            val btnDown = Button(this).apply {
-                text = "↓"
-                isEnabled = index < steps.lastIndex
-                setOnClickListener {
-                    if (index < steps.lastIndex) {
-                        val s = steps.removeAt(index)
-                        steps.add(index + 1, s)
-                        renderSteps()
-                    }
-                }
-            }
-            val btnDelete = Button(this).apply {
-                text = "Excluir"
-                setOnClickListener {
-                    steps.removeAt(index)
-                    renderSteps()
-                }
-            }
-            actions.addView(btnCapture)
-            actions.addView(btnEdit)
-            actions.addView(btnUp)
-            actions.addView(btnDown)
-            actions.addView(btnDelete)
-            row.addView(title)
-            row.addView(detail)
-            row.addView(actions)
-            stepsContainer.addView(row)
-        }
-    }
-
-    private fun showEditStepDialog(index: Int) {
-        val step = steps.getOrNull(index) ?: return
-        val options = arrayOf("Tornar condição: Nenhuma", "Tornar condição: Delay", "Tornar condição: Texto aparece", "Trocar ação: Tap ponto", "Trocar ação: Tap nó por texto", "Trocar ação: Global")
-        AlertDialog.Builder(this)
-            .setTitle("Editar passo ${index + 1}")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> { steps[index] = step.copy(condition = Condition.None); renderSteps() }
-                    1 -> promptNumber("Delay (ms)", ((step.condition as? Condition.Delay)?.ms ?: 1000).toString()) { ms ->
-                        steps[index] = steps[index].copy(condition = Condition.Delay(ms)); renderSteps()
-                    }
-                    2 -> promptText("Texto a aguardar") { text ->
-                        steps[index] = steps[index].copy(condition = Condition.TextAppear(TextQuery(text))); renderSteps()
-                    }
-                    3 -> { steps[index] = step.copy(action = Action.TapPoint(0.5f, 0.5f)); renderSteps(); captureForStep(index) }
-                    4 -> promptText("Texto do nó") { text ->
-                        steps[index] = step.copy(action = Action.TapNode(TextQuery(text))); renderSteps()
-                    }
-                    5 -> {
-                        val kinds = GlobalKind.values()
-                        AlertDialog.Builder(this).setTitle("Global").setItems(arrayOf("BACK","HOME","NOTIFICATIONS")) { _, k ->
-                            steps[index] = steps[index].copy(action = Action.Global(kinds[k])); renderSteps()
-                        }.show()
-                    }
-                }
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
-
-    private fun describeStep(step: Step): String {
-        val cond = when (val c = step.condition) {
-            Condition.None -> "sem condição"
-            is Condition.Delay -> "delay ${c.ms}ms"
-            is Condition.TextAppear -> "aguardar texto \"${c.query.value}\""
-            is Condition.TextDisappear -> "aguardar sumir \"${c.query.value}\""
-        }
-        val act = when (val a = step.action) {
-            is Action.TapPoint -> "tap (%.3f, %.3f)".format(a.xPct, a.yPct)
-            is Action.TapNode -> "tap nó \"${a.query.value}\""
-            is Action.Swipe -> "swipe"
-            is Action.Global -> "global ${a.kind}"
-            is Action.IfElse -> "If/Else (${a.branches.size} ramos${if (a.elseSteps.isNotEmpty()) " + Else" else ""})"
-        }
-        return "Condição: $cond | Ação: $act"
+        Toast.makeText(this, "Painel aberto em modo captura.", Toast.LENGTH_SHORT).show()
     }
 
     private fun saveMacro() {
         val name = nameInput.text?.toString()?.trim().orEmpty()
         val pkg = packageInput.text?.toString()?.trim().orEmpty()
         val trigger = if (triggerSpinner.selectedItemPosition == 1) {
-            val t = triggerTextInput.text?.toString()?.trim().orEmpty()
-            Trigger.OnTextAppear(TextQuery(t))
+            val text = triggerTextInput.text?.toString()?.trim().orEmpty()
+            Trigger.OnTextAppear(StepDescriber.query(text))
         } else {
             Trigger.Manual
         }
@@ -515,7 +648,7 @@ class MacroEditorActivity : AppCompatActivity() {
         when (val result = container.macroRepository.save(macro)) {
             SaveResult.Ok -> {
                 container.prefsStore.setSelectedMacroId(macro.id)
-                Toast.makeText(this, "Macro salva.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Rotina salva.", Toast.LENGTH_SHORT).show()
                 finish()
             }
             is SaveResult.WarnButSaved -> {
@@ -524,10 +657,10 @@ class MacroEditorActivity : AppCompatActivity() {
                 finish()
             }
             is SaveResult.LimitReached -> {
-                Toast.makeText(this, "Limite de macros atingido (${result.max}).", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Limite de rotinas atingido (${result.max}).", Toast.LENGTH_LONG).show()
             }
             is SaveResult.Invalid -> {
-                Toast.makeText(this, "Inválida: ${result.reason}", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Não foi possível salvar: ${result.reason}", Toast.LENGTH_LONG).show()
             }
         }
     }

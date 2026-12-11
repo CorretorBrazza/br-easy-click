@@ -1,15 +1,15 @@
 <resources>
     <string name="app_name">BR Easy Click</string>
     <string name="title_permissions">Permissões</string>
-    <string name="title_macro_editor">Editor de macro</string>
-    <string name="btn_new_macro">Nova macro</string>
-    <string name="btn_save">Salvar</string>
-    <string name="btn_add_step">Adicionar passo</string>
+    <string name="title_macro_editor">Editor de rotina</string>
+    <string name="btn_new_macro">Nova rotina</string>
+    <string name="btn_save">Salvar rotina</string>
+    <string name="btn_add_step">Adicionar ação</string>
     <string name="btn_capture_point">Capturar ponto</string>
-    <string name="btn_pick_app">Escolher app</string>
-    <string name="label_target_app">App alvo (package)</string>
-    <string name="label_macro_name">Nome da macro</string>
-    <string name="label_no_macros">Nenhuma macro. Toque em "Nova macro".</string>
+    <string name="btn_pick_app">Escolher aplicativo</string>
+    <string name="label_target_app">Aplicativo escolhido</string>
+    <string name="label_macro_name">Nome da rotina</string>
+    <string name="label_no_macros">Nenhuma rotina ainda. Toque em "Nova rotina".</string>
     <string name="label_debug_paid">Modo debug: plano PAID</string>
     <string name="msg_select_macro">Selecione uma macro.</string>
     <string name="accessibility_service_description">BR Easy Click usa o serviço de acessibilidade para executar macros criadas por você (cliques e leitura de texto na tela) em apps de produtividade. O app não coleta nem envia seus dados.</string>

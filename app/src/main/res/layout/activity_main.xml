@@ -5,6 +5,7 @@
     android:orientation="vertical">
 
 <ScrollView
+    android:id="@+id/mainScroll"
     android:layout_width="match_parent"
     android:layout_height="0dp"
     android:layout_weight="1">
@@ -28,7 +29,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Automação de cliques por passos (tempo ou texto na tela)."
+            android:text="Monte uma rotina de toques e esperas para usar nos seus aplicativos."
             android:textSize="14sp" />
 
         <TextView
@@ -76,7 +77,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Opções Avançadas (If / Else)" />
+            android:text="Criar rotina com regras" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -126,7 +127,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="Macros"
+            android:text="Minhas rotinas"
             android:textStyle="bold"
             android:textSize="18sp" />
 

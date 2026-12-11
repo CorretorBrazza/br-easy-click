@@ -203,15 +203,14 @@ class OverlayService : Service() {
             return
         }
 
-        val trigger = macro.startTrigger
-        if (trigger is Trigger.OnTextAppear) {
-            engine.arm(macro)
-            toast("Aguardando texto: ${trigger.query.value}")
-            return
-        }
-
-        when (val result = engine.start(macro)) {
-            StartResult.Started -> toast("Macro iniciada: ${macro.name}")
+        when (val result = engine.startOrArm(macro)) {
+            StartResult.Started -> toast(
+                if (macro.startTrigger is Trigger.OnTextAppear) {
+                    "Aguardando o texto aparecer..."
+                } else {
+                    "Rotina iniciada: ${macro.name}"
+                }
+            )
             is StartResult.LimitReached -> {
                 val msg = if (result.canWatchReward) {
                     "Limite diário atingido. Assista um vídeo para ganhar +5 execuções."
@@ -450,13 +449,14 @@ class OverlayService : Service() {
             .setItems(names) { _, which ->
                 val macro = list[which]
                 container.prefsStore.setSelectedMacroId(macro.id)
-                if (macro.startTrigger is Trigger.OnTextAppear) {
-                    container.engine.arm(macro)
-                    toast("Armada: ${macro.name}")
-                } else {
-                    container.engine.start(macro)
-                    toast("Executando: ${macro.name}")
-                }
+                container.engine.startOrArm(macro)
+                toast(
+                    if (macro.startTrigger is Trigger.OnTextAppear) {
+                        "Aguardando texto: ${macro.name}"
+                    } else {
+                        "Executando: ${macro.name}"
+                    }
+                )
             }
             .setNegativeButton("Cancelar", null)
             .create()
@@ -783,7 +783,13 @@ class OverlayService : Service() {
                     val yPct = (centerY.toFloat() / dm.heightPixels.toFloat()).coerceIn(0f, 1f)
                     Timber.i("Marker pos=(%d,%d) pct=(%.3f, %.3f)", centerX, centerY, xPct, yPct)
                     if (captureMode) {
-                        CaptureBus.publish(CapturedPoint(xPct, yPct))
+                        CaptureBus.publish(
+                            CapturedPoint(
+                                xPct = xPct,
+                                yPct = yPct,
+                                packageName = BridgeRegistry.current?.foregroundPackage()
+                            )
+                        )
                         toast("Ponto capturado: %.3f, %.3f".format(xPct, yPct))
                     } else if (!moved) {
                         showMarkerOptionsDialog(marker)

@@ -3,13 +3,14 @@ package com.breasyclick.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.breasyclick.model.Macro
+import com.breasyclick.util.MacroMigration
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import timber.log.Timber
 
 @Serializable
 data class MacroEnvelope(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = MacroMigration.CURRENT_SCHEMA,
     val macros: List<Macro> = emptyList()
 )
 
@@ -29,7 +30,15 @@ class PrefsStore(ctx: Context) {
     fun loadMacros(): List<Macro> {
         val raw = prefs.getString(key, null) ?: return emptyList()
         return try {
-            json.decodeFromString<MacroEnvelope>(raw).macros
+            val envelope = json.decodeFromString<MacroEnvelope>(raw)
+            if (envelope.schemaVersion < MacroMigration.CURRENT_SCHEMA) {
+                val upgraded = MacroMigration.upgrade(envelope.macros)
+                saveAll(upgraded)
+                Timber.i("Macros migradas para schema %d", MacroMigration.CURRENT_SCHEMA)
+                upgraded
+            } else {
+                envelope.macros
+            }
         } catch (e: Exception) {
             val backupKey = "${key}_corrupt_${System.currentTimeMillis()}"
             prefs.edit()

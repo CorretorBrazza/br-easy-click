@@ -32,7 +32,8 @@ data class Step(
     val id: String = UUID.randomUUID().toString(),
     val name: String? = null,
     val enabled: Boolean = true,
-    val condition: Condition,
+    /** Mantido apenas para ler macros antigas (schema 1). Novas macros usam Action.Wait/WaitText. */
+    val condition: Condition = Condition.None,
     val action: Action,
     val timeoutMs: Long? = null,
     val onFailure: FailurePolicy = FailurePolicy.Stop,
@@ -96,6 +97,20 @@ sealed class Action {
     data class IfElse(
         val branches: List<Branch> = emptyList(),
         val elseSteps: List<Step> = emptyList()
+    ) : Action()
+
+    /** Espera simples. Substitui a antiga Condition.Delay (que criava um toque fantasma). */
+    @Serializable
+    @SerialName("wait")
+    data class Wait(val ms: Long) : Action()
+
+    /** Espera até um texto aparecer (ou sumir) na tela. */
+    @Serializable
+    @SerialName("wait_text")
+    data class WaitText(
+        val query: TextQuery,
+        val timeoutMs: Long = 15_000,
+        val absent: Boolean = false
     ) : Action()
 }
 
