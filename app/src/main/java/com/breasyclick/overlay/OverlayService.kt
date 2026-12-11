@@ -195,11 +195,11 @@ class OverlayService : Service() {
         }
 
         if (macro == null) {
-            toast("Selecione/crie uma macro no app ou adicione pontos (+) antes de iniciar.")
+            toast("Crie uma rotina no app ou adicione pontos (+) antes de iniciar.")
             return
         }
         if (!macro.enabled) {
-            toast("A macro selecionada está desativada.")
+            toast("A rotina selecionada está desativada.")
             return
         }
 
@@ -220,7 +220,7 @@ class OverlayService : Service() {
                 toast(msg)
             }
             StartResult.ServiceNotReady -> toast("Ative o serviço de acessibilidade do BR Easy Click.")
-            is StartResult.Invalid -> toast("Macro inválida: ${result.reason}")
+            is StartResult.Invalid -> toast("Rotina inválida: ${result.reason}")
         }
     }
 
@@ -440,12 +440,12 @@ class OverlayService : Service() {
         val container = (application as App).container
         val list = container.macroRepository.all()
         if (list.isEmpty()) {
-            toast("Nenhuma macro salva")
+            toast("Nenhuma rotina salva")
             return
         }
-        val names = list.map { "${it.name} (${it.steps.size} passos)" }.toTypedArray()
+        val names = list.map { "${it.name} (${it.steps.size} ações)" }.toTypedArray()
         val dialog = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Executar macro salva")
+            .setTitle("Executar rotina salva")
             .setItems(names) { _, which ->
                 val macro = list[which]
                 container.prefsStore.setSelectedMacroId(macro.id)
@@ -537,8 +537,8 @@ class OverlayService : Service() {
             setPadding(dp(20), dp(12), dp(20), dp(8))
         }
         val nameInput = EditText(this).apply {
-            hint = "Nome da macro"
-            setText("Macro ${container.macroRepository.all().size + 1}")
+            hint = "Nome da rotina"
+            setText("Rotina ${container.macroRepository.all().size + 1}")
             setTextColor(0xFFFFFFFF.toInt())
             setHintTextColor(0xFFAAAAAA.toInt())
         }
@@ -565,7 +565,7 @@ class OverlayService : Service() {
         layout.addView(textInput)
 
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Salvar Macro")
+            .setTitle("Salvar rotina")
             .setView(layout)
             .setPositiveButton("Salvar") { _, _ ->
                 val base = buildMacroFromMarkers(container)
@@ -578,7 +578,7 @@ class OverlayService : Service() {
                 val saved = base.copy(name = name, startTrigger = trigger, repeat = repeat)
                 container.macroRepository.save(saved)
                 container.prefsStore.setSelectedMacroId(saved.id)
-                toast("Macro salva: $name")
+                toast("Rotina salva: $name")
             }
             .setNegativeButton("Cancelar", null)
             .create()
@@ -596,9 +596,9 @@ class OverlayService : Service() {
                     is RunState.Running -> {
                         acquireWakeLock()
                         val msg = when (state.phase) {
-                            RunState.Running.Phase.WAITING_TARGET_FOREGROUND -> "Aguardando app alvo..."
-                            RunState.Running.Phase.WAITING_CONDITION -> "Aguardando condicao..."
-                            RunState.Running.Phase.EXECUTING_ACTION -> "Executando passo ${state.stepIndex + 1}..."
+                            RunState.Running.Phase.WAITING_TARGET_FOREGROUND -> "Aguardando o aplicativo..."
+                            RunState.Running.Phase.WAITING_CONDITION -> "Aguardando o texto..."
+                            RunState.Running.Phase.EXECUTING_ACTION -> "Executando ação ${state.stepIndex + 1}..."
                             RunState.Running.Phase.POST_DELAY -> "Aguardando pos-delay..."
                         }
                         updateNotification(msg)
@@ -609,8 +609,8 @@ class OverlayService : Service() {
                     }
                     is RunState.Completed -> {
                         releaseWakeLock()
-                        updateNotification("Macro concluida")
-                        toast("Macro concluida")
+                        updateNotification("Rotina concluída")
+                        toast("Rotina concluída")
                     }
                     is RunState.Error -> {
                         releaseWakeLock()
@@ -626,7 +626,7 @@ class OverlayService : Service() {
                     is RunState.Stopped -> {
                         releaseWakeLock()
                         updateNotification("Painel ativo")
-                        toast("Macro parada")
+                        toast("Rotina parada")
                     }
                     RunState.Idle -> {
                         releaseWakeLock()
