@@ -251,7 +251,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAboutDialog() {
-        val prefs = container.prefsStore
+        val prefs = (application as com.breasyclick.App).container.prefsStore
         val statusText = when {
             prefs.isLifetimePro() -> "Plano: PRO Vitalício"
             prefs.proExpiryDate() > System.currentTimeMillis() -> {
@@ -279,7 +279,7 @@ class MainActivity : AppCompatActivity() {
             .setView(input)
             .setPositiveButton("Ativar") { _, _ ->
                 val code = input.text?.toString().orEmpty()
-                val (ok, msg) = container.prefsStore.activateProCode(code)
+                val (ok, msg) = (application as com.breasyclick.App).container.prefsStore.activateProCode(code)
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 if (ok) {
                     refreshStatus()
