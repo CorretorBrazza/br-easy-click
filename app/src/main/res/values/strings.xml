@@ -43,4 +43,15 @@
 
     <string name="onboarding_title">Configure as permissões</string>
     <string name="onboarding_subtitle">O BR Easy Click precisa de algumas permissões para automatizar suas macros com segurança.</string>
+
+    <string name="draft_card_title">RASCUNHO EM EDIÇÃO</string>
+    <string name="draft_continue">Continuar</string>
+    <string name="draft_discard">Descartar</string>
+
+    <string name="reward_title">Ganhar mais execuções</string>
+    <string name="reward_message">Você atingiu o limite diário. Assista a um vídeo para ganhar +5 execuções hoje.</string>
+    <string name="reward_watch">Assistir vídeo</string>
+    <string name="reward_not_now">Agora não</string>
+    <string name="reward_granted">+5 execuções liberadas!</string>
+    <string name="reward_not_earned">O vídeo não foi assistido até o fim. Nenhuma execução extra foi liberada.</string>
 </resources>

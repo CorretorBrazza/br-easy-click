@@ -4,78 +4,97 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_overlay_panel"
-    android:orientation="horizontal"
+    android:orientation="vertical"
     android:padding="6dp">
 
-    <ImageButton
-        android:id="@+id/btnPlayStop"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:background="@android:color/transparent"
-        android:contentDescription="@string/overlay_play"
-        android:src="@android:drawable/ic_media_play"
-        android:tint="@android:color/white" />
+    <TextView
+        android:id="@+id/txtPanelTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp"
+        android:paddingBottom="2dp"
+        android:text="Rotina"
+        android:textColor="@android:color/white"
+        android:textSize="12sp" />
 
-    <ImageButton
-        android:id="@+id/btnAddPoint"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:background="@android:color/transparent"
-        android:contentDescription="@string/overlay_add_point"
-        android:src="@android:drawable/ic_input_add"
-        android:tint="@android:color/white" />
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
 
-    <ImageButton
-        android:id="@+id/btnAddSwipe"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:background="@android:color/transparent"
-        android:contentDescription="Adicionar deslize"
-        android:src="@android:drawable/ic_menu_directions"
-        android:tint="@android:color/white" />
+        <ImageButton
+            android:id="@+id/btnPlayStop"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="@string/overlay_play"
+            android:src="@android:drawable/ic_media_play"
+            android:tint="@android:color/white" />
 
-    <ImageButton
-        android:id="@+id/btnCaptureText"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:background="@android:color/transparent"
-        android:contentDescription="Capturar texto para clicar"
-        android:src="@android:drawable/ic_menu_search"
-        android:tint="@android:color/white" />
+        <ImageButton
+            android:id="@+id/btnAddPoint"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="@string/overlay_add_point"
+            android:src="@android:drawable/ic_input_add"
+            android:tint="@android:color/white" />
 
-    <ImageButton
-        android:id="@+id/btnSavedMacros"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:background="@android:color/transparent"
-        android:contentDescription="Macros salvas"
-        android:src="@android:drawable/ic_menu_agenda"
-        android:tint="@android:color/white" />
+        <ImageButton
+            android:id="@+id/btnAddSwipe"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="Adicionar deslize"
+            android:src="@android:drawable/ic_menu_directions"
+            android:tint="@android:color/white" />
 
-    <ImageButton
-        android:id="@+id/btnToggleVisibility"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:background="@android:color/transparent"
-        android:contentDescription="Esconder/mostrar pontos"
-        android:src="@android:drawable/ic_menu_view"
-        android:tint="@android:color/white" />
+        <ImageButton
+            android:id="@+id/btnCaptureText"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="Capturar texto para clicar"
+            android:src="@android:drawable/ic_menu_search"
+            android:tint="@android:color/white" />
 
-    <ImageButton
-        android:id="@+id/btnSaveMacro"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:background="@android:color/transparent"
-        android:contentDescription="Salvar macro"
-        android:src="@android:drawable/ic_menu_save"
-        android:tint="@android:color/white" />
+        <ImageButton
+            android:id="@+id/btnSavedMacros"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="Macros salvas"
+            android:src="@android:drawable/ic_menu_agenda"
+            android:tint="@android:color/white" />
 
-    <ImageButton
-        android:id="@+id/btnClose"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:background="@android:color/transparent"
-        android:contentDescription="@string/overlay_close"
-        android:src="@android:drawable/ic_menu_close_clear_cancel"
-        android:tint="@android:color/white" />
+        <ImageButton
+            android:id="@+id/btnToggleVisibility"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="Esconder/mostrar pontos"
+            android:src="@android:drawable/ic_menu_view"
+            android:tint="@android:color/white" />
+
+        <ImageButton
+            android:id="@+id/btnSaveMacro"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="Salvar macro"
+            android:src="@android:drawable/ic_menu_save"
+            android:tint="@android:color/white" />
+
+        <ImageButton
+            android:id="@+id/btnClose"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="@string/overlay_close"
+            android:src="@android:drawable/ic_menu_close_clear_cancel"
+            android:tint="@android:color/white" />
+    </LinearLayout>
 </LinearLayout>

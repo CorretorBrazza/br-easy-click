@@ -1,6 +1,7 @@
 package com.breasyclick.ads
 
 import android.app.Activity
+import com.breasyclick.BuildConfig
 import com.breasyclick.service.AdGate
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdRequest
@@ -11,8 +12,9 @@ import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import timber.log.Timber
 
 /**
- * MVP: recompensa client-side (onUserEarnedReward). SSV é fase 2 quando houver backend.
- * Gate AD_PLAYING pausa gestos durante exibição.
+ * Recompensa client-side (onUserEarnedReward). SSV é fase 2 quando houver backend.
+ * O gate [AdGate] pausa os gestos durante a exibição e a rotina só é executada após
+ * o anúncio ser fechado, via [onClosed].
  */
 class RewardedAdManager(private val activity: Activity) {
     private var ad: RewardedAd? = null
@@ -20,7 +22,7 @@ class RewardedAdManager(private val activity: Activity) {
     fun preload() {
         RewardedAd.load(
             activity,
-            AD_UNIT,
+            BuildConfig.ADMOB_REWARDED_UNIT_ID,
             AdRequest.Builder().build(),
             object : RewardedAdLoadCallback() {
                 override fun onAdLoaded(loaded: RewardedAd) {
@@ -36,19 +38,29 @@ class RewardedAdManager(private val activity: Activity) {
         )
     }
 
-    fun show(onReward: () -> Unit, onUnavailable: (String) -> Unit) {
+    /**
+     * Exibe o anúncio. [onReward] é chamado quando a recompensa é confirmada e
+     * [onClosed] quando o usuário fecha o anúncio, informando se a recompensa foi ganha.
+     */
+    fun show(
+        onReward: () -> Unit,
+        onClosed: (earned: Boolean) -> Unit,
+        onUnavailable: (String) -> Unit
+    ) {
         val current = ad ?: run {
             onUnavailable("Anúncio ainda carregando. Tente em instantes.")
             preload()
             return
         }
 
+        var earned = false
         AdGate.playing = true
         current.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdDismissedFullScreenContent() {
                 AdGate.playing = false
                 ad = null
                 preload()
+                onClosed(earned)
             }
 
             override fun onAdFailedToShowFullScreenContent(error: AdError) {
@@ -61,12 +73,8 @@ class RewardedAdManager(private val activity: Activity) {
 
         current.show(activity) {
             // MVP: client-side reward. Fase 2: validar por SSV no backend.
+            earned = true
             onReward()
         }
-    }
-
-    companion object {
-        // TODO: substituir pelo Ad Unit ID real do AdMob
-        const val AD_UNIT = "ca-app-pub-3940256099942544/5224354917" // Google test rewarded
     }
 }

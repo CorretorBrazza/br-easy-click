@@ -2,6 +2,7 @@ package com.breasyclick.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.breasyclick.BuildConfig
 import com.breasyclick.model.Macro
 import com.breasyclick.util.MacroMigration
 import kotlinx.serialization.Serializable
@@ -26,6 +27,7 @@ class PrefsStore(ctx: Context) {
     private val key = "macros_envelope"
     private val keySelectedMacroId = "selected_macro_id"
     private val keyDebugPaid = "debug_paid"
+    private val keyDraft = "draft_macro"
 
     fun loadMacros(): List<Macro> {
         val raw = prefs.getString(key, null) ?: return emptyList()
@@ -73,9 +75,32 @@ class PrefsStore(ctx: Context) {
         settingsPrefs.edit().putString(keySelectedMacroId, id).apply()
     }
 
-    fun isDebugPaid(): Boolean = settingsPrefs.getBoolean(keyDebugPaid, false)
+    /** Rascunho da rotina em edição; sobrevive a recriação de Activity. */
+    fun loadDraft(): DraftSnapshot? {
+        val raw = prefs.getString(keyDraft, null) ?: return null
+        return try {
+            json.decodeFromString<DraftSnapshot>(raw)
+        } catch (e: Exception) {
+            Timber.e(e, "Rascunho corrompido; descartando")
+            prefs.edit().remove(keyDraft).apply()
+            null
+        }
+    }
+
+    fun saveDraft(draft: DraftSnapshot?) {
+        val editor = prefs.edit()
+        if (draft == null) {
+            editor.remove(keyDraft)
+        } else {
+            editor.putString(keyDraft, json.encodeToString(DraftSnapshot.serializer(), draft))
+        }
+        editor.apply()
+    }
+
+    fun isDebugPaid(): Boolean = BuildConfig.DEBUG && settingsPrefs.getBoolean(keyDebugPaid, false)
 
     fun setDebugPaid(enabled: Boolean) {
+        if (!BuildConfig.DEBUG) return
         settingsPrefs.edit().putBoolean(keyDebugPaid, enabled).apply()
     }
 
@@ -94,6 +119,8 @@ class PrefsStore(ctx: Context) {
     fun isProActive(): Boolean = isLifetimePro() || proExpiryDate() > System.currentTimeMillis()
 
     fun activateProCode(code: String): Pair<Boolean, String> {
+        // Códigos promocionais existem apenas em builds de desenvolvimento.
+        if (!BuildConfig.DEBUG) return false to "Código inválido!"
         val codeUpper = code.uppercase().trim()
         if (codeUpper == "PRO-VITALICIO-CC") {
             setLifetimePro(true)

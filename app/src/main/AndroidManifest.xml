@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -26,10 +28,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.BREasyClick">
 
-        <!-- AdMob App ID de TESTE (substituir pelo ID real antes de publicar). -->
+        <!-- App ID definido em app/build.gradle.kts (placeholder) para permitir
+             trocar entre o ID de teste e o real sem editar o manifesto. -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-3940256099942544~3347511713" />
+            android:value="${admobAppId}" />
 
         <activity
             android:name=".ui.MainActivity"
@@ -48,7 +51,8 @@
         <activity
             android:name=".ui.MacroEditorActivity"
             android:exported="false"
-            android:label="@string/title_macro_editor" />
+            android:label="@string/title_macro_editor"
+            android:windowSoftInputMode="adjustResize" />
 
         <service
             android:name=".service.AutomationAccessibilityService"

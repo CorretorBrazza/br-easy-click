@@ -2,6 +2,7 @@ package com.breasyclick
 
 import android.content.Context
 import com.breasyclick.billing.DailyCounter
+import com.breasyclick.data.DraftStore
 import com.breasyclick.data.MacroRepository
 import com.breasyclick.data.PrefsStore
 import com.breasyclick.engine.AutomationEngine
@@ -38,6 +39,7 @@ class AppContainer(context: Context) {
         planProvider = planProvider,
         validator = { macro -> MacroValidator.validate(macro, appContext.packageManager) }
     )
+    val draftStore = DraftStore(prefsStore, macroRepository)
     val gestureExecutor = GestureExecutor(screenMetrics)
     val engine = AutomationEngine(
         counter = dailyCounter,

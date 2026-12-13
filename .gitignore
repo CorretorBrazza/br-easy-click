@@ -18,3 +18,9 @@ build_out.txt
 /emias_clicker/
 
 /.kotlin/
+
+# Assinatura e segredos de release (nunca versionar)
+keystore.properties
+*.jks
+*.keystore
+/release.keystore

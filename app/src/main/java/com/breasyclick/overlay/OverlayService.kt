@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
@@ -27,18 +28,21 @@ import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import com.breasyclick.App
 import com.breasyclick.R
+import com.breasyclick.data.Draft
+import com.breasyclick.data.SaveResult
 import com.breasyclick.engine.RunState
 import com.breasyclick.engine.StartResult
 import com.breasyclick.model.Action
-import com.breasyclick.model.Condition
 import com.breasyclick.model.Macro
 import com.breasyclick.model.RepeatPolicy
 import com.breasyclick.model.Step
+import com.breasyclick.model.TextQuery
 import com.breasyclick.model.Trigger
 import com.breasyclick.service.BridgeRegistry
-import java.util.UUID
+import com.breasyclick.util.Apps
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,48 +57,71 @@ class OverlayService : Service() {
     private lateinit var wm: WindowManager
     private var panelView: View? = null
     private var playStopButton: ImageButton? = null
+    private var panelTitle: TextView? = null
 
+    /** Marcadores de tela: cada um aponta para um Step do rascunho compartilhado. */
     private val markers = mutableListOf<Marker>()
     private var wakeLock: PowerManager.WakeLock? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var stateJob: Job? = null
+    private var draftJob: Job? = null
 
-    private var captureMode: Boolean = false
     private var markersVisible: Boolean = true
+    private var draggingStepId: String? = null
+    private var syncingMarkers: Boolean = false
 
-    private data class Marker(
+    private val container get() = (application as App).container
+
+    private class Marker(
+        val stepId: String,
         val view: TextView,
         var xPx: Int,
         var yPx: Int,
-        val pairEnd: Marker? = null,
         val isSwipeEnd: Boolean = false,
-        var postDelayMs: Long = 400L,
-        var durationMs: Long = 50L,
-        var tapText: String? = null
+        var pairEnd: Marker? = null,
+        var pairStart: Marker? = null
     )
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        // Precisa ser chamado logo após o startForegroundService(), mesmo que a
+        // permissão de sobreposição tenha sido revogada (evita crash do sistema).
+        ServiceCompat.startForeground(
+            this,
+            NOTIF_ID,
+            buildNotification("Painel ativo"),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                0
+            }
+        )
         if (!Settings.canDrawOverlays(this)) {
             Timber.w("Overlay sem permissão; encerrando serviço")
             stopSelf()
             return
         }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        startForeground(NOTIF_ID, buildNotification("Painel ativo"))
         showPanel()
         observeEngineState()
+        observeDraft()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopEverything()
             ACTION_CAPTURE_POINT -> {
-                captureMode = true
-                toast("Modo captura: arraste o ponto e solte para capturar.")
+                val pending = container.draftStore.draft()?.pendingCaptureStepId
+                toast(
+                    if (pending != null) {
+                        "Modo captura: arraste o marcador escolhido e solte."
+                    } else {
+                        "Painel pronto para editar a rotina atual."
+                    }
+                )
             }
         }
         return START_STICKY
@@ -102,8 +129,9 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         stateJob?.cancel()
+        draftJob?.cancel()
         serviceScope.cancel()
-        removeMarkers()
+        removeAllMarkers()
         panelView?.let { runCatching { wm.removeView(it) } }
         panelView = null
         releaseWakeLock()
@@ -138,12 +166,12 @@ class OverlayService : Service() {
         addPoint.setOnTouchListener(TapOrDragTouchListener(
             target = view,
             params = params,
-            onTap = { addMarkerAtCenter() }
+            onTap = { addTapStep() }
         ))
         addSwipe.setOnTouchListener(TapOrDragTouchListener(
             target = view,
             params = params,
-            onTap = { addSwipeAtCenter() }
+            onTap = { addSwipeStep() }
         ))
         captureText.setOnTouchListener(TapOrDragTouchListener(
             target = view,
@@ -173,11 +201,97 @@ class OverlayService : Service() {
 
         panelView = view
         playStopButton = playStop
+        panelTitle = view.findViewById(R.id.txtPanelTitle)
         wm.addView(view, params)
+
+        updatePanelTitle()
+        syncMarkers()
+    }
+
+    // ---------------------------------------------------------------- rascunho
+
+    private fun observeDraft() {
+        draftJob = serviceScope.launch {
+            container.draftStore.state.collect {
+                syncMarkers()
+                updatePanelTitle()
+            }
+        }
+    }
+
+    private fun updatePanelTitle() {
+        val title = panelTitle ?: return
+        val draft = container.draftStore.draft()
+        title.text = when {
+            draft == null -> "Rotina: toque + para montar"
+            draft.name.isBlank() -> "${draft.steps.size} ação(ões)"
+            else -> "${draft.name} • ${draft.steps.size} ação(ões)"
+        }
+    }
+
+    private fun ensureDraft(): Draft {
+        container.draftStore.draft()?.let { return it }
+        val pkg = currentForegroundPackage().orEmpty()
+        val defaultName = if (pkg.isNotBlank()) {
+            "Rotina ${Apps.label(packageManager, pkg)}"
+        } else {
+            "Rotina ${container.macroRepository.all().size + 1}"
+        }
+        container.draftStore.startNew(targetPackage = pkg, name = defaultName)
+        return container.draftStore.draft()!!
+    }
+
+    private fun currentForegroundPackage(): String? =
+        BridgeRegistry.current?.foregroundPackage()
+            ?.takeIf { it.isNotBlank() && it != packageName }
+
+    // ------------------------------------------------------------------ ações
+
+    private fun addTapStep() {
+        val draft = ensureDraft()
+        val taps = draft.steps.count { it.action is Action.TapPoint }
+        val offset = (taps % 8) * 0.04f
+        val y = (0.5f - offset).coerceIn(0.12f, 0.88f)
+        container.draftStore.add(
+            Step(
+                name = "Toque ${draft.steps.size + 1}",
+                action = Action.TapPoint(xPct = 0.5f, yPct = y)
+            )
+        )
+        toast("Ponto adicionado. Arraste o marcador para ajustar.")
+    }
+
+    private fun addSwipeStep() {
+        val draft = ensureDraft()
+        val swipes = draft.steps.count { it.action is Action.Swipe }
+        val offset = (swipes % 4) * 0.03f
+        container.draftStore.add(
+            Step(
+                name = "Deslizar para cima ${swipes + 1}",
+                action = Action.Swipe(
+                    x1Pct = 0.5f,
+                    y1Pct = (0.68f - offset).coerceIn(0.15f, 0.9f),
+                    x2Pct = 0.5f,
+                    y2Pct = (0.32f - offset).coerceIn(0.1f, 0.85f),
+                    durationMs = 400
+                )
+            )
+        )
+        toast("Deslize adicionado. Arraste os marcadores A e B para ajustar.")
+    }
+
+    private fun addTextStep(text: String) {
+        val draft = ensureDraft()
+        container.draftStore.add(
+            Step(
+                name = "Tocar em \"$text\"",
+                action = Action.TapNode(TextQuery(text))
+            )
+        )
+        toast("Ação de texto adicionada (${draft.steps.size + 1}). Veja no app.")
     }
 
     private fun togglePlayStop() {
-        val container = (application as App).container
         val engine = container.engine
         val state = engine.state.value
         if (state is RunState.Running || state is RunState.Armed) {
@@ -186,12 +300,18 @@ class OverlayService : Service() {
             return
         }
 
-        val macro = if (markers.isNotEmpty()) {
-            buildMacroFromMarkers(container)
+        val draft = container.draftStore.draft()
+        val macro = if (draft != null && draft.steps.isNotEmpty()) {
+            if (draft.name.isBlank()) container.draftStore.setName("Rotina rápida")
+            if (draft.targetPackage.isBlank()) {
+                currentForegroundPackage()?.let { container.draftStore.setTarget(it) }
+            }
+            container.draftStore.draft()?.toMacro(currentForegroundPackage()) ?: run {
+                toast("Escolha o aplicativo da rotina no app.")
+                return
+            }
         } else {
-            val selectedId = container.prefsStore.getSelectedMacroId()
-            selectedId?.let { container.macroRepository.get(it) }
-                ?: container.macroRepository.all().firstOrNull { it.enabled }
+            selectedSavedMacro()
         }
 
         if (macro == null) {
@@ -202,8 +322,17 @@ class OverlayService : Service() {
             toast("A rotina selecionada está desativada.")
             return
         }
+        startMacro(macro)
+    }
 
-        when (val result = engine.startOrArm(macro)) {
+    private fun selectedSavedMacro(): Macro? {
+        val selectedId = container.prefsStore.getSelectedMacroId()
+        return selectedId?.let { container.macroRepository.get(it) }
+            ?: container.macroRepository.all().firstOrNull { it.enabled }
+    }
+
+    private fun startMacro(macro: Macro) {
+        when (val result = container.engine.startOrArm(macro)) {
             StartResult.Started -> toast(
                 if (macro.startTrigger is Trigger.OnTextAppear) {
                     "Aguardando o texto aparecer..."
@@ -213,9 +342,9 @@ class OverlayService : Service() {
             )
             is StartResult.LimitReached -> {
                 val msg = if (result.canWatchReward) {
-                    "Limite diário atingido. Assista um vídeo para ganhar +5 execuções."
+                    "Limite diário atingido. Abra o BR Easy Click e assista a um vídeo para ganhar +5 execuções."
                 } else {
-                    "Limite diário atingido."
+                    "Limite diário atingido. Tente novamente amanhã."
                 }
                 toast(msg)
             }
@@ -224,148 +353,121 @@ class OverlayService : Service() {
         }
     }
 
-    private fun buildMacroFromMarkers(container: com.breasyclick.AppContainer): Macro {
-        val w = container.screenMetrics.width().takeIf { it > 0 } ?: resources.displayMetrics.widthPixels.coerceAtLeast(1)
-        val h = container.screenMetrics.height().takeIf { it > 0 } ?: resources.displayMetrics.heightPixels.coerceAtLeast(1)
-        val pkg = BridgeRegistry.current?.foregroundPackage()?.takeIf { it.isNotBlank() } ?: packageName
-        val steps = mutableListOf<Step>()
-        var stepNum = 1
-        for (marker in markers) {
-            if (marker.isSwipeEnd) continue
-            val textQueryVal = marker.tapText
-            if (textQueryVal != null) {
-                val q = com.breasyclick.model.TextQuery(textQueryVal)
-                steps.add(
-                    Step(
-                        id = "marker_${stepNum++}",
-                        condition = Condition.TextAppear(q),
-                        action = Action.TapNode(q, pressMs = marker.durationMs.coerceAtLeast(50L)),
-                        postDelayMs = marker.postDelayMs
-                    )
-                )
-                continue
+    // --------------------------------------------------------------- marcadores
+
+    private fun syncMarkers() {
+        if (syncingMarkers) return
+        syncingMarkers = true
+        try {
+            val steps = container.draftStore.draft()?.steps.orEmpty()
+
+            val groups = markers.groupBy { it.stepId }
+            for ((stepId, group) in groups) {
+                val step = steps.firstOrNull { it.id == stepId }
+                val isSwipeGroup = group.any { it.isSwipeEnd } || group.any { it.pairEnd != null }
+                val wantsSwipe = step?.action is Action.Swipe
+                if (step == null || wantsSwipe != isSwipeGroup) {
+                    removeMarkers(group)
+                }
             }
-            val centerX = marker.xPx + marker.view.width / 2f
-            val centerY = marker.yPx + marker.view.height / 2f
-            val end = marker.pairEnd
-            val action = if (end != null) {
-                val endX = end.xPx + end.view.width / 2f
-                val endY = end.yPx + end.view.height / 2f
-                Action.Swipe(
-                    x1Pct = (centerX / w).coerceIn(0f, 1f),
-                    y1Pct = (centerY / h).coerceIn(0f, 1f),
-                    x2Pct = (endX / w).coerceIn(0f, 1f),
-                    y2Pct = (endY / h).coerceIn(0f, 1f),
-                    durationMs = marker.durationMs.coerceAtLeast(300L)
-                )
-            } else {
-                Action.TapPoint(
-                    xPct = (centerX / w).coerceIn(0f, 1f),
-                    yPct = (centerY / h).coerceIn(0f, 1f),
-                    pressMs = marker.durationMs.coerceAtLeast(50L)
-                )
+
+            steps.forEachIndexed { index, step ->
+                val label = (index + 1).toString()
+                when (val action = step.action) {
+                    is Action.TapPoint -> {
+                        val existing = markers.firstOrNull { it.stepId == step.id && !it.isSwipeEnd }
+                        if (existing == null) {
+                            markers.add(createMarker(step.id, label, action.xPct, action.yPct, isSwipeEnd = false))
+                        } else {
+                            existing.view.text = label
+                            if (draggingStepId != step.id) moveMarker(existing, action.xPct, action.yPct)
+                        }
+                    }
+
+                    is Action.Swipe -> {
+                        val start = markers.firstOrNull { it.stepId == step.id && !it.isSwipeEnd }
+                        val end = markers.firstOrNull { it.stepId == step.id && it.isSwipeEnd }
+                        if (start == null || end == null) {
+                            removeMarkers(markers.filter { it.stepId == step.id })
+                            addSwipeMarkers(step.id, action, label)
+                        } else {
+                            start.view.text = "${label}A"
+                            end.view.text = "${label}B"
+                            if (draggingStepId != step.id) {
+                                moveMarker(start, action.x1Pct, action.y1Pct)
+                                moveMarker(end, action.x2Pct, action.y2Pct)
+                            }
+                        }
+                    }
+
+                    else -> Unit
+                }
             }
-            steps.add(
-                Step(
-                    id = "marker_${stepNum++}",
-                    condition = Condition.None,
-                    action = action,
-                    postDelayMs = marker.postDelayMs
-                )
-            )
+
+            val visibility = if (markersVisible) View.VISIBLE else View.GONE
+            markers.forEach { it.view.visibility = visibility }
+        } finally {
+            syncingMarkers = false
         }
-        return Macro(
-            id = "quick_${UUID.randomUUID()}",
-            name = "Pontos rápidos (${markers.size})",
-            targetPackage = pkg,
-            steps = steps,
-            repeat = RepeatPolicy.Once,
-            startTrigger = Trigger.Manual
-        )
     }
 
-    private fun addSwipeAtCenter() {
-        val dm = resources.displayMetrics
+    private fun addSwipeMarkers(stepId: String, action: Action.Swipe, label: String) {
+        val start = createMarker(stepId, "${label}A", action.x1Pct, action.y1Pct, isSwipeEnd = false)
+        val end = createMarker(stepId, "${label}B", action.x2Pct, action.y2Pct, isSwipeEnd = true)
+        start.pairEnd = end
+        end.pairStart = start
+        markers.add(start)
+        markers.add(end)
+    }
+
+    private fun createMarker(
+        stepId: String,
+        label: String,
+        xPct: Float,
+        yPct: Float,
+        isSwipeEnd: Boolean
+    ): Marker {
         val sizePx = dp(44)
-        val x1 = (dm.widthPixels / 2 - sizePx / 2).coerceAtLeast(0)
-        val y1 = (dm.heightPixels / 2 - sizePx / 2 + dp(60)).coerceAtLeast(0)
-        val y2 = (dm.heightPixels / 2 - sizePx / 2 - dp(60)).coerceAtLeast(0)
-
-        val stepLabel = (markers.count { !it.isSwipeEnd } + 1).toString()
-        val endView = createMarkerView("${stepLabel}B")
-        val endParams = overlayParams(sizePx, sizePx).apply {
-            gravity = Gravity.TOP or Gravity.START
-            this.x = x1
-            this.y = y2
-        }
-        val endMarker = Marker(endView, x1, y2, isSwipeEnd = true)
-        endView.setOnTouchListener(MarkerTouchListener(endMarker, endParams, sizePx))
-        wm.addView(endView, endParams)
-
-        val startView = createMarkerView("${stepLabel}A")
-        val startParams = overlayParams(sizePx, sizePx).apply {
-            gravity = Gravity.TOP or Gravity.START
-            this.x = x1
-            this.y = y1
-        }
-        val startMarker = Marker(startView, x1, y1, pairEnd = endMarker)
-        startView.setOnTouchListener(MarkerTouchListener(startMarker, startParams, sizePx))
-        wm.addView(startView, startParams)
-
-        markers.add(startMarker)
-        markers.add(endMarker)
-        toast("Deslize ${stepLabel}A -> ${stepLabel}B adicionado. Arraste para ajustar.")
-    }
-
-    private fun createMarkerView(label: String): TextView = TextView(this).apply {
-        text = label
-        textSize = 14f
-        setTextColor(0xFFFFFFFF.toInt())
-        gravity = Gravity.CENTER
-        setBackgroundResource(R.drawable.bg_marker)
-    }
-
-    private fun addMarkerAtCenter() {
-        val dm = resources.displayMetrics
-        val sizePx = dp(44)
-        val x = (dm.widthPixels / 2 - sizePx / 2).coerceAtLeast(0)
-        val y = (dm.heightPixels / 2 - sizePx / 2).coerceAtLeast(0)
-
-        val markerView = TextView(this).apply {
-            text = (markers.size + 1).toString()
-            setTextColor(0xFFFFFFFF.toInt())
-            textSize = 14f
-            gravity = Gravity.CENTER
-            background = getDrawable(R.drawable.bg_marker)
-        }
-
+        val view = createMarkerView(label)
+        val x = (xPct * screenWidth() - sizePx / 2f).toInt().coerceAtLeast(0)
+        val y = (yPct * screenHeight() - sizePx / 2f).toInt().coerceAtLeast(0)
         val params = overlayParams(sizePx, sizePx).apply {
             gravity = Gravity.TOP or Gravity.START
             this.x = x
             this.y = y
         }
-
-        val marker = Marker(view = markerView, xPx = x, yPx = y)
-        markerView.setOnTouchListener(MarkerTouchListener(marker, params, sizePx))
-        wm.addView(markerView, params)
-        markers.add(marker)
-        toast("Ponto ${markers.size} adicionado. Arraste para ajustar.")
+        val marker = Marker(
+            stepId = stepId,
+            view = view,
+            xPx = x,
+            yPx = y,
+            isSwipeEnd = isSwipeEnd
+        )
+        view.setOnTouchListener(MarkerTouchListener(marker, params))
+        view.visibility = if (markersVisible) View.VISIBLE else View.GONE
+        wm.addView(view, params)
+        return marker
     }
 
-    private fun removeLastMarker() {
-        val last = markers.removeLastOrNull() ?: run {
-            toast("Não há pontos para remover.")
-            return
-        }
-        runCatching { wm.removeView(last.view) }
-        renumberMarkers()
+    private fun moveMarker(marker: Marker, xPct: Float, yPct: Float) {
+        val params = marker.view.layoutParams as? WindowManager.LayoutParams ?: return
+        val sizePx = dp(44)
+        val x = (xPct * screenWidth() - sizePx / 2f).toInt().coerceAtLeast(0)
+        val y = (yPct * screenHeight() - sizePx / 2f).toInt().coerceAtLeast(0)
+        if (params.x == x && params.y == y) return
+        params.x = x
+        params.y = y
+        marker.xPx = x
+        marker.yPx = y
+        runCatching { wm.updateViewLayout(marker.view, params) }
     }
 
-    private fun renumberMarkers() {
-        markers.forEachIndexed { index, marker -> marker.view.text = (index + 1).toString() }
+    private fun removeMarkers(list: List<Marker>) {
+        list.forEach { runCatching { wm.removeView(it.view) } }
+        markers.removeAll(list)
     }
 
-    private fun removeMarkers() {
+    private fun removeAllMarkers() {
         markers.forEach { runCatching { wm.removeView(it.view) } }
         markers.clear()
     }
@@ -376,27 +478,51 @@ class OverlayService : Service() {
             return
         }
         markersVisible = !markersVisible
-        val vis = if (markersVisible) View.VISIBLE else View.GONE
-        markers.forEach { it.view.visibility = vis }
+        syncMarkers()
         toast(if (markersVisible) "Pontos visíveis" else "Pontos ocultos")
     }
 
+    private fun createMarkerView(label: String): TextView = TextView(this).apply {
+        text = label
+        textSize = 14f
+        setTextColor(0xFFFFFFFF.toInt())
+        gravity = Gravity.CENTER
+        setBackgroundResource(R.drawable.bg_marker)
+    }
+
+    private fun screenWidth(): Int =
+        container.screenMetrics.width().takeIf { it > 0 }
+            ?: resources.displayMetrics.widthPixels.coerceAtLeast(1)
+
+    private fun screenHeight(): Int =
+        container.screenMetrics.height().takeIf { it > 0 }
+            ?: resources.displayMetrics.heightPixels.coerceAtLeast(1)
+
     private fun showMarkerOptionsDialog(marker: Marker) {
-        val target = if (marker.isSwipeEnd) markers.firstOrNull { it.pairEnd == marker } ?: marker else marker
+        val step = container.draftStore.draft()?.steps?.firstOrNull { it.id == marker.stepId } ?: return
+        val action = step.action
+        val isSwipe = action is Action.Swipe
+        val currentDelay = step.postDelayMs ?: 400L
+        val currentDuration = when (action) {
+            is Action.TapPoint -> action.pressMs
+            is Action.Swipe -> action.durationMs.coerceAtLeast(300L)
+            else -> 50L
+        }
+
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), dp(8))
         }
         val delayInput = EditText(this).apply {
             hint = "Atraso após passo (ms)"
-            setText(target.postDelayMs.toString())
+            setText(currentDelay.toString())
             setTextColor(0xFFFFFFFF.toInt())
             setHintTextColor(0xFFAAAAAA.toInt())
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
         val durInput = EditText(this).apply {
-            hint = if (target.pairEnd != null) "Duração do deslize (ms)" else "Duração do toque (ms)"
-            setText((if (target.pairEnd != null) target.durationMs.coerceAtLeast(300L) else target.durationMs).toString())
+            hint = if (isSwipe) "Duração do deslize (ms)" else "Duração do toque (ms)"
+            setText(currentDuration.toString())
             setTextColor(0xFFFFFFFF.toInt())
             setHintTextColor(0xFFAAAAAA.toInt())
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
@@ -405,30 +531,31 @@ class OverlayService : Service() {
         layout.addView(durInput)
 
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Ponto ${target.view.text}")
+            .setTitle("Ponto ${marker.view.text}")
             .setView(layout)
             .setPositiveButton("Salvar") { _, _ ->
-                target.postDelayMs = delayInput.text.toString().toLongOrNull()?.coerceAtLeast(0L) ?: target.postDelayMs
-                target.durationMs = durInput.text.toString().toLongOrNull()?.coerceAtLeast(50L) ?: target.durationMs
+                val delay = delayInput.text.toString().toLongOrNull()?.coerceAtLeast(0L) ?: currentDelay
+                val duration = durInput.text.toString().toLongOrNull()?.coerceAtLeast(50L) ?: currentDuration
+                container.draftStore.update(step.id) { s ->
+                    s.copy(
+                        postDelayMs = delay,
+                        action = when (val a = s.action) {
+                            is Action.TapPoint -> a.copy(pressMs = duration)
+                            is Action.Swipe -> a.copy(durationMs = duration.coerceAtLeast(300L))
+                            else -> a
+                        }
+                    )
+                }
                 toast("Tempo atualizado")
             }
             .setNeutralButton("Aplicar a todos") { _, _ ->
-                val d = delayInput.text.toString().toLongOrNull()?.coerceAtLeast(0L) ?: target.postDelayMs
-                val dur = durInput.text.toString().toLongOrNull()?.coerceAtLeast(50L) ?: target.durationMs
-                markers.filter { !it.isSwipeEnd }.forEach {
-                    it.postDelayMs = d
-                    it.durationMs = dur
-                }
+                val delay = delayInput.text.toString().toLongOrNull()?.coerceAtLeast(0L) ?: currentDelay
+                val duration = durInput.text.toString().toLongOrNull()?.coerceAtLeast(50L) ?: currentDuration
+                container.draftStore.applyTimingToAll(delay, duration)
                 toast("Tempo aplicado a todos os pontos")
             }
             .setNegativeButton("Remover") { _, _ ->
-                markers.remove(target)
-                runCatching { wm.removeView(target.view) }
-                target.pairEnd?.let { end ->
-                    markers.remove(end)
-                    runCatching { wm.removeView(end.view) }
-                }
-                renumberMarkers()
+                container.draftStore.remove(step.id)
                 toast("Ponto removido")
             }
             .create()
@@ -436,8 +563,9 @@ class OverlayService : Service() {
         dialog.show()
     }
 
+    // ------------------------------------------------------------- diálogos app
+
     private fun showSavedMacrosDialog() {
-        val container = (application as App).container
         val list = container.macroRepository.all()
         if (list.isEmpty()) {
             toast("Nenhuma rotina salva")
@@ -449,14 +577,7 @@ class OverlayService : Service() {
             .setItems(names) { _, which ->
                 val macro = list[which]
                 container.prefsStore.setSelectedMacroId(macro.id)
-                container.engine.startOrArm(macro)
-                toast(
-                    if (macro.startTrigger is Trigger.OnTextAppear) {
-                        "Aguardando texto: ${macro.name}"
-                    } else {
-                        "Executando: ${macro.name}"
-                    }
-                )
+                startMacro(macro)
             }
             .setNegativeButton("Cancelar", null)
             .create()
@@ -489,13 +610,13 @@ class OverlayService : Service() {
                 if (text.isEmpty()) {
                     toast("Informe um texto")
                 } else {
-                    addTextMarker(text)
+                    addTextStep(text)
                 }
             }
             .setNegativeButton("Cancelar", null)
         if (captured.isNotEmpty()) {
             builder.setItems(captured.toTypedArray()) { _, which ->
-                addTextMarker(captured[which])
+                addTextStep(captured[which])
             }
         } else {
             toast("Nenhum texto capturado; digite manualmente")
@@ -505,45 +626,26 @@ class OverlayService : Service() {
         dialog.show()
     }
 
-    private fun addTextMarker(text: String) {
-        val label = "T${markers.size + 1}: ${text.take(10)}"
-        val markerView = createMarkerView(label)
-        val dm = resources.displayMetrics
-        val x = dm.widthPixels / 2 - 48
-        val y = (dm.heightPixels / 2 - 48) + (markers.size * 24)
-        val lp = overlayParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            this.x = x
-            this.y = y
-        }
-        val marker = Marker(view = markerView, xPx = x, yPx = y, tapText = text)
-        markerView.setOnTouchListener(MarkerTouchListener(marker, lp, dp(44)))
-        markers.add(marker)
-        wm.addView(markerView, lp)
-        toast("Texto adicionado: $text")
-    }
-
     private fun showSaveMacroDialog() {
-        if (markers.isEmpty()) {
+        val draft = ensureDraft()
+        if (draft.steps.isEmpty()) {
             toast("Adicione pontos (+) ou deslize antes de salvar.")
             return
         }
-        val container = (application as App).container
+
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), dp(8))
         }
+        val defaultName = draft.name.ifBlank { "Rotina ${container.macroRepository.all().size + 1}" }
         val nameInput = EditText(this).apply {
             hint = "Nome da rotina"
-            setText("Rotina ${container.macroRepository.all().size + 1}")
+            setText(defaultName)
             setTextColor(0xFFFFFFFF.toInt())
             setHintTextColor(0xFFAAAAAA.toInt())
         }
         val group = RadioGroup(this)
-        val rbManual = RadioButton(this).apply { text = "Manual (Play)"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId(); isChecked = true }
+        val rbManual = RadioButton(this).apply { text = "Manual (Play)"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId() }
         val rbRepeat = RadioButton(this).apply { text = "Repetir contínuo"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId() }
         val rbText = RadioButton(this).apply { text = "Quando aparecer texto"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId() }
         group.addView(rbManual)
@@ -554,8 +656,16 @@ class OverlayService : Service() {
             hint = "Texto gatilho (ex: Confirmar)"
             setTextColor(0xFFFFFFFF.toInt())
             setHintTextColor(0xFFAAAAAA.toInt())
-            visibility = View.GONE
         }
+
+        val trigger = draft.startTrigger
+        when {
+            draft.repeat is RepeatPolicy.Infinite -> rbRepeat.isChecked = true
+            trigger is Trigger.OnTextAppear -> rbText.isChecked = true
+            else -> rbManual.isChecked = true
+        }
+        if (trigger is Trigger.OnTextAppear) textInput.setText(trigger.query.value)
+        textInput.visibility = if (rbText.isChecked) View.VISIBLE else View.GONE
         group.setOnCheckedChangeListener { _, checkedId ->
             textInput.visibility = if (checkedId == rbText.id) View.VISIBLE else View.GONE
         }
@@ -567,27 +677,50 @@ class OverlayService : Service() {
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Salvar rotina")
             .setView(layout)
-            .setPositiveButton("Salvar") { _, _ ->
-                val base = buildMacroFromMarkers(container)
-                val name = nameInput.text.toString().trim().ifEmpty { base.name }
-                val trigger = if (group.checkedRadioButtonId == rbText.id) {
-                    val q = textInput.text.toString().trim()
-                    if (q.isEmpty()) Trigger.Manual else Trigger.OnTextAppear(com.breasyclick.model.TextQuery(value = q))
-                } else Trigger.Manual
-                val repeat = if (group.checkedRadioButtonId == rbRepeat.id) RepeatPolicy.Infinite else RepeatPolicy.Once
-                val saved = base.copy(name = name, startTrigger = trigger, repeat = repeat)
-                container.macroRepository.save(saved)
-                container.prefsStore.setSelectedMacroId(saved.id)
-                toast("Rotina salva: $name")
-            }
+            .setPositiveButton("Salvar", null)
             .setNegativeButton("Cancelar", null)
             .create()
         dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = nameInput.text.toString().trim().ifEmpty { defaultName }
+                val newTrigger = if (group.checkedRadioButtonId == rbText.id) {
+                    val q = textInput.text.toString().trim()
+                    if (q.isEmpty()) Trigger.Manual else Trigger.OnTextAppear(TextQuery(q))
+                } else {
+                    Trigger.Manual
+                }
+                val repeat = if (group.checkedRadioButtonId == rbRepeat.id) {
+                    RepeatPolicy.Infinite
+                } else {
+                    RepeatPolicy.Once
+                }
+
+                container.draftStore.setName(name)
+                container.draftStore.setTrigger(newTrigger)
+                container.draftStore.setRepeat(repeat)
+
+                when (val result = container.draftStore.save()) {
+                    SaveResult.Ok -> {
+                        toast("Rotina salva: $name")
+                        dialog.dismiss()
+                    }
+                    is SaveResult.WarnButSaved -> {
+                        toast("Salva com aviso: ${result.warning}")
+                        dialog.dismiss()
+                    }
+                    is SaveResult.LimitReached -> toast("Limite de rotinas atingido (${result.max}).")
+                    is SaveResult.Invalid -> toast("Não foi possível salvar: ${result.reason}")
+                }
+            }
+        }
         dialog.show()
     }
 
+    // ---------------------------------------------------------------- engine UI
+
     private fun observeEngineState() {
-        val engine = (application as App).container.engine
+        val engine = container.engine
         stateJob = serviceScope.launch {
             engine.state.collect { state ->
                 updatePlayIcon(state)
@@ -665,7 +798,7 @@ class OverlayService : Service() {
     }
 
     private fun stopEverything() {
-        runCatching { (application as App).container.engine.stop() }
+        runCatching { container.engine.stop() }
         stopSelf()
     }
 
@@ -749,8 +882,7 @@ class OverlayService : Service() {
 
     private inner class MarkerTouchListener(
         private val marker: Marker,
-        private val params: WindowManager.LayoutParams,
-        private val sizePx: Int
+        private val params: WindowManager.LayoutParams
     ) : View.OnTouchListener {
         private var startX = 0
         private var startY = 0
@@ -764,6 +896,7 @@ class OverlayService : Service() {
                     startY = params.y
                     touchRawX = event.rawX
                     touchRawY = event.rawY
+                    draggingStepId = marker.stepId
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -776,24 +909,37 @@ class OverlayService : Service() {
                 }
                 MotionEvent.ACTION_UP -> {
                     val moved = abs(event.rawX - touchRawX) > 12f || abs(event.rawY - touchRawY) > 12f
-                    val dm = resources.displayMetrics
-                    val centerX = params.x + sizePx / 2
-                    val centerY = params.y + sizePx / 2
-                    val xPct = (centerX.toFloat() / dm.widthPixels.toFloat()).coerceIn(0f, 1f)
-                    val yPct = (centerY.toFloat() / dm.heightPixels.toFloat()).coerceIn(0f, 1f)
-                    Timber.i("Marker pos=(%d,%d) pct=(%.3f, %.3f)", centerX, centerY, xPct, yPct)
-                    if (captureMode) {
-                        CaptureBus.publish(
-                            CapturedPoint(
-                                xPct = xPct,
-                                yPct = yPct,
-                                packageName = BridgeRegistry.current?.foregroundPackage()
-                            )
+                    val sizePx = dp(44)
+                    val centerX = params.x + sizePx / 2f
+                    val centerY = params.y + sizePx / 2f
+                    val xPct = (centerX / screenWidth()).coerceIn(0f, 1f)
+                    val yPct = (centerY / screenHeight()).coerceIn(0f, 1f)
+                    Timber.i("Marker pos=(%d,%d) pct=(%.3f, %.3f)", centerX.toInt(), centerY.toInt(), xPct, yPct)
+
+                    val step = container.draftStore.draft()?.steps?.firstOrNull { it.id == marker.stepId }
+                    when (val action = step?.action) {
+                        is Action.Swipe -> container.draftStore.updateSwipe(
+                            marker.stepId,
+                            isEnd = marker.isSwipeEnd,
+                            xPct = xPct,
+                            yPct = yPct
                         )
-                        toast("Ponto capturado: %.3f, %.3f".format(xPct, yPct))
+                        is Action.TapPoint -> container.draftStore.updateTap(marker.stepId, xPct, yPct)
+                        else -> Unit
+                    }
+
+                    val pending = container.draftStore.draft()?.pendingCaptureStepId
+                    if (pending == marker.stepId) {
+                        container.draftStore.clearPendingCapture()
+                        toast("Ponto marcado: %.0f%%, %.0f%%".format(xPct * 100, yPct * 100))
                     } else if (!moved) {
                         showMarkerOptionsDialog(marker)
                     }
+                    draggingStepId = null
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    draggingStepId = null
                     return true
                 }
             }

@@ -4,6 +4,8 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.AdapterView
@@ -14,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
@@ -21,20 +24,19 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.breasyclick.App
 import com.breasyclick.R
+import com.breasyclick.data.Draft
 import com.breasyclick.data.SaveResult
 import com.breasyclick.model.Action
 import com.breasyclick.model.Branch
 import com.breasyclick.model.Condition
 import com.breasyclick.model.GlobalKind
-import com.breasyclick.model.Macro
 import com.breasyclick.model.Step
 import com.breasyclick.model.Trigger
-import com.breasyclick.overlay.CaptureBus
 import com.breasyclick.overlay.OverlayService
 import com.breasyclick.util.Apps
 import com.breasyclick.util.StepDescriber
+import com.breasyclick.util.applySystemBarInsets
 import kotlinx.coroutines.launch
-import java.util.UUID
 
 class MacroEditorActivity : AppCompatActivity() {
 
@@ -45,13 +47,17 @@ class MacroEditorActivity : AppCompatActivity() {
     private lateinit var stepsContainer: LinearLayout
     private lateinit var statusText: TextView
 
-    private var macroId: String = UUID.randomUUID().toString()
-    private val steps = mutableListOf<Step>()
-    private var pendingCaptureStepIndex: Int? = null
+    /** Evita que o preenchimento vindo do rascunho dispare os listeners de volta. */
+    private var binding = false
+
+    private val container get() = (application as App).container
+    private val draftStore get() = container.draftStore
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_macro_editor)
+        applySystemBarInsets(findViewById(R.id.editorRoot))
 
         nameInput = findViewById(R.id.inputMacroName)
         packageInput = findViewById(R.id.inputTargetPackage)
@@ -68,89 +74,104 @@ class MacroEditorActivity : AppCompatActivity() {
         triggerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 triggerTextInput.visibility = if (position == 1) View.VISIBLE else View.GONE
+                if (binding) return
+                draftStore.setTrigger(
+                    if (position == 1) {
+                        Trigger.OnTextAppear(StepDescriber.query(triggerTextInput.text?.toString().orEmpty()))
+                    } else {
+                        Trigger.Manual
+                    }
+                )
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
 
+        nameInput.addTextChangedListener(simpleWatcher { text ->
+            if (!binding) draftStore.setName(text)
+        })
+        packageInput.addTextChangedListener(simpleWatcher { text ->
+            if (!binding) draftStore.setTarget(text)
+        })
+        triggerTextInput.addTextChangedListener(simpleWatcher { text ->
+            if (!binding && triggerSpinner.selectedItemPosition == 1) {
+                draftStore.setTrigger(Trigger.OnTextAppear(StepDescriber.query(text)))
+            }
+        })
+
         findViewById<Button>(R.id.btnPickApp).setOnClickListener { showAppPicker() }
         findViewById<Button>(R.id.btnAddStep).setOnClickListener { showAddStepDialog() }
         findViewById<Button>(R.id.btnSaveMacro).setOnClickListener { saveMacro() }
-        findViewById<Button>(R.id.btnStartOverlay).setOnClickListener { startOverlayForCapture() }
+        findViewById<Button>(R.id.btnStartOverlay).setOnClickListener { openOverlayPanel() }
 
         val existingId = intent.getStringExtra(EXTRA_MACRO_ID)
         if (existingId != null) {
-            loadMacro(existingId)
-        } else {
-            val pkg = intent.getStringExtra(EXTRA_TARGET_PACKAGE)
-            if (!pkg.isNullOrBlank()) packageInput.setText(pkg)
-            renderSteps()
+            if (draftStore.draft()?.id != existingId) draftStore.load(existingId)
+        } else if (draftStore.draft() == null) {
+            draftStore.startNew(targetPackage = intent.getStringExtra(EXTRA_TARGET_PACKAGE))
         }
 
-        observeCapture()
+        observeDraft()
     }
 
-    private fun loadMacro(id: String) {
-        val macro = (application as App).container.macroRepository.get(id) ?: return
-        macroId = macro.id
-        nameInput.setText(macro.name)
-        packageInput.setText(macro.targetPackage)
-        when (val t = macro.startTrigger) {
-            Trigger.Manual -> {
-                triggerSpinner.setSelection(0)
-                triggerTextInput.setText("")
-            }
-            is Trigger.OnTextAppear -> {
-                triggerSpinner.setSelection(1)
-                triggerTextInput.setText(t.query.value)
-            }
+    private fun simpleWatcher(onChanged: (String) -> Unit): TextWatcher =
+        object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = onChanged(s?.toString().orEmpty())
         }
-        steps.clear()
-        steps.addAll(macro.steps)
-        renderSteps()
-    }
 
-    private fun observeCapture() {
+    private fun observeDraft() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                CaptureBus.capture.collect { point ->
-                    if (point == null) return@collect
-
-                    val capturedPkg = point.packageName
-                    if (capturedPkg != null && capturedPkg.isNotBlank()) {
-                        if (packageInput.text.isNullOrBlank()) {
-                            packageInput.setText(capturedPkg)
-                            if (nameInput.text.isNullOrBlank()) {
-                                nameInput.setText("Rotina ${Apps.label(packageManager, capturedPkg)}")
-                            }
-                        }
-                    }
-
-                    val idx = pendingCaptureStepIndex
-                    if (idx != null && idx in steps.indices) {
-                        val step = steps[idx]
-                        val action = step.action
-                        if (action is Action.TapPoint) {
-                            steps[idx] = step.copy(action = action.copy(xPct = point.xPct, yPct = point.yPct))
-                            statusText.text = "Ponto marcado!"
-                            renderSteps()
-                        }
-                    } else {
-                        // Sem passo pendente: cria uma nova ação de toque no ponto capturado.
-                        steps.add(
-                            Step(
-                                name = "Toque ${steps.size + 1}",
-                                action = Action.TapPoint(xPct = point.xPct, yPct = point.yPct)
-                            )
-                        )
-                        statusText.text = "Ação de toque criada."
-                        renderSteps()
-                    }
-                    pendingCaptureStepIndex = null
-                    CaptureBus.consume()
-                }
+                draftStore.state.collect { draft -> renderDraft(draft) }
             }
         }
+    }
+
+    private fun renderDraft(draft: Draft?) {
+        if (draft == null) {
+            // Salva ou descartada em outro lugar (ex.: painel flutuante).
+            if (!isFinishing) finish()
+            return
+        }
+
+        binding = true
+        if (nameInput.text.toString() != draft.name) {
+            nameInput.setText(draft.name)
+            nameInput.setSelection(nameInput.text.length)
+        }
+        if (packageInput.text.toString() != draft.targetPackage) {
+            packageInput.setText(draft.targetPackage)
+            packageInput.setSelection(packageInput.text.length)
+        }
+        val wantedPosition = if (draft.startTrigger is Trigger.OnTextAppear) 1 else 0
+        if (triggerSpinner.selectedItemPosition != wantedPosition) {
+            triggerSpinner.setSelection(wantedPosition)
+        }
+        val triggerText = (draft.startTrigger as? Trigger.OnTextAppear)?.query?.value.orEmpty()
+        if (triggerTextInput.text.toString() != triggerText) {
+            triggerTextInput.setText(triggerText)
+        }
+        triggerTextInput.visibility = if (wantedPosition == 1) View.VISIBLE else View.GONE
+        binding = false
+
+        renderSteps(draft.steps)
+        statusText.text = when {
+            draft.pendingCaptureStepId != null -> "Modo captura: arraste o marcador e solte."
+            draft.steps.isEmpty() -> "Nenhuma ação ainda."
+            else -> "${draft.steps.size} ação(ões) na rotina."
+        }
+    }
+
+    override fun onDestroy() {
+        val draft = draftStore.draft()
+        if (isFinishing && draft != null && draft.isNew && draft.steps.isEmpty() &&
+            draft.name.isBlank() && draft.targetPackage.isBlank()
+        ) {
+            draftStore.discard()
+        }
+        super.onDestroy()
     }
 
     private fun showAppPicker() {
@@ -204,19 +225,19 @@ class MacroEditorActivity : AppCompatActivity() {
     }
 
     private fun addTapPointStep() {
+        val count = draftStore.draft()?.steps?.size ?: 0
         val step = Step(
-            name = "Toque ${steps.size + 1}",
+            name = "Toque ${count + 1}",
             action = Action.TapPoint(xPct = 0.5f, yPct = 0.5f)
         )
-        steps.add(step)
-        renderSteps()
+        draftStore.add(step)
         BigDialogs.confirm(
             this,
             "Marcar o ponto agora?",
             "O painel flutuante vai abrir. Arraste o marcador até o lugar do toque e solte.",
             "Marcar agora"
         ) {
-            captureForStep(steps.indexOfFirst { it.id == step.id })
+            captureForStep(step.id)
         }.show()
     }
 
@@ -417,12 +438,12 @@ class MacroEditorActivity : AppCompatActivity() {
     }
 
     private fun showEditStepDialog(index: Int) {
-        val step = steps.getOrNull(index) ?: return
+        val step = draftStore.draft()?.steps?.getOrNull(index) ?: return
         val choices = mutableListOf<BigDialogs.Choice>()
 
         when (val current = step.action) {
             is Action.TapPoint -> choices += BigDialogs.Choice("Marcar um novo ponto", "Abre o marcador na tela") {
-                captureForStep(steps.indexOfFirst { it.id == step.id })
+                captureForStep(step.id)
             }
 
             is Action.TapNode -> choices += BigDialogs.Choice("Trocar o texto", "Hoje: \"${current.query.value}\"") {
@@ -497,7 +518,7 @@ class MacroEditorActivity : AppCompatActivity() {
             }
 
             is Action.IfElse -> choices += BigDialogs.Choice("Recriar a regra", "Apaga esta regra e cria outra") {
-                removeStep(step)
+                draftStore.remove(step.id)
                 showIfElseBuilderDialog()
             }
         }
@@ -510,23 +531,18 @@ class MacroEditorActivity : AppCompatActivity() {
     }
 
     private fun addStep(step: Step) {
-        steps.add(step)
-        renderSteps()
+        draftStore.add(step)
     }
 
     private fun updateStep(original: Step, transform: (Step) -> Step) {
-        val i = steps.indexOfFirst { it.id == original.id }
-        if (i < 0) return
-        steps[i] = transform(steps[i])
-        renderSteps()
+        draftStore.update(original.id, transform)
     }
 
     private fun removeStep(step: Step) {
-        steps.removeAll { it.id == step.id }
-        renderSteps()
+        draftStore.remove(step.id)
     }
 
-    private fun renderSteps() {
+    private fun renderSteps(steps: List<Step>) {
         stepsContainer.removeAllViews()
         if (steps.isEmpty()) {
             stepsContainer.addView(
@@ -548,32 +564,24 @@ class MacroEditorActivity : AppCompatActivity() {
             val edit = item.findViewById<Button>(R.id.btnEditStep)
             if (step.action is Action.TapPoint) {
                 edit.text = "Marcar ponto"
-                edit.setOnClickListener { captureForStep(steps.indexOfFirst { it.id == step.id }) }
+                edit.setOnClickListener { captureForStep(step.id) }
             } else {
                 edit.text = "Editar"
-                edit.setOnClickListener { showEditStepDialog(steps.indexOfFirst { it.id == step.id }) }
+                edit.setOnClickListener { showEditStepDialog(index) }
             }
 
             item.findViewById<Button>(R.id.btnMoveUp).apply {
                 isEnabled = index > 0
                 setOnClickListener {
-                    val i = steps.indexOfFirst { it.id == step.id }
-                    if (i > 0) {
-                        val moved = steps.removeAt(i)
-                        steps.add(i - 1, moved)
-                        renderSteps()
-                    }
+                    val current = draftStore.draft()?.steps?.indexOfFirst { it.id == step.id } ?: -1
+                    if (current > 0) draftStore.move(current, current - 1)
                 }
             }
             item.findViewById<Button>(R.id.btnMoveDown).apply {
                 isEnabled = index < steps.lastIndex
                 setOnClickListener {
-                    val i = steps.indexOfFirst { it.id == step.id }
-                    if (i >= 0 && i < steps.lastIndex) {
-                        val moved = steps.removeAt(i)
-                        steps.add(i + 1, moved)
-                        renderSteps()
-                    }
+                    val current = draftStore.draft()?.steps?.indexOfFirst { it.id == step.id } ?: -1
+                    if (current >= 0 && current < steps.lastIndex) draftStore.move(current, current + 1)
                 }
             }
             item.findViewById<Button>(R.id.btnDeleteStep).setOnClickListener {
@@ -602,29 +610,31 @@ class MacroEditorActivity : AppCompatActivity() {
         }
     }
 
-    private fun captureForStep(index: Int) {
-        if (index !in steps.indices) return
+    private fun captureForStep(stepId: String) {
+        if (draftStore.draft()?.steps?.any { it.id == stepId } != true) return
         if (!Settings.canDrawOverlays(this)) {
             BigDialogs.toast(this, "Conceda a permissão de sobreposição.")
             startActivity(Intent(this, PermissionOnboardingActivity::class.java))
             return
         }
-        pendingCaptureStepIndex = index
-        statusText.text = "Modo captura: arraste o marcador no aplicativo e solte."
+        draftStore.requestPoint(stepId)
+        statusText.text = "Modo captura: arraste o marcador e solte."
         OverlayService.startCapture(this)
         // Leva o usuário para fora do app para posicionar o marcador no app alvo.
         moveTaskToBack(true)
     }
 
-    private fun startOverlayForCapture() {
+    private fun openOverlayPanel() {
         if (!Settings.canDrawOverlays(this)) {
             BigDialogs.toast(this, "Conceda a permissão de sobreposição.")
             startActivity(Intent(this, PermissionOnboardingActivity::class.java))
             return
         }
-        pendingCaptureStepIndex = null
+        draftStore.clearPendingCapture()
         OverlayService.startCapture(this)
-        Toast.makeText(this, "Painel aberto em modo captura.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Painel aberto com a rotina em edição.", Toast.LENGTH_SHORT).show()
+        // O painel flutuante serve para trabalhar no app alvo; minimiza o editor.
+        moveTaskToBack(true)
     }
 
     private fun saveMacro() {
@@ -636,32 +646,28 @@ class MacroEditorActivity : AppCompatActivity() {
         } else {
             Trigger.Manual
         }
-        val macro = Macro(
-            id = macroId,
-            name = name,
-            targetPackage = pkg,
-            startTrigger = trigger,
-            steps = steps.toList()
-        )
 
-        val container = (application as App).container
-        when (val result = container.macroRepository.save(macro)) {
+        if (draftStore.draft() == null) {
+            finish()
+            return
+        }
+        draftStore.setName(name)
+        draftStore.setTarget(pkg)
+        draftStore.setTrigger(trigger)
+
+        when (val result = draftStore.save()) {
             SaveResult.Ok -> {
-                container.prefsStore.setSelectedMacroId(macro.id)
                 Toast.makeText(this, "Rotina salva.", Toast.LENGTH_SHORT).show()
                 finish()
             }
             is SaveResult.WarnButSaved -> {
-                container.prefsStore.setSelectedMacroId(macro.id)
                 Toast.makeText(this, "Salva com aviso: ${result.warning}", Toast.LENGTH_LONG).show()
                 finish()
             }
-            is SaveResult.LimitReached -> {
+            is SaveResult.LimitReached ->
                 Toast.makeText(this, "Limite de rotinas atingido (${result.max}).", Toast.LENGTH_LONG).show()
-            }
-            is SaveResult.Invalid -> {
+            is SaveResult.Invalid ->
                 Toast.makeText(this, "Não foi possível salvar: ${result.reason}", Toast.LENGTH_LONG).show()
-            }
         }
     }
 

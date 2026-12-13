@@ -1,11 +1,15 @@
 package com.breasyclick.ui
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.LayoutInflater
+import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.ImageView
@@ -14,13 +18,18 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.breasyclick.App
+import com.breasyclick.BuildConfig
 import com.breasyclick.R
+import com.breasyclick.ads.RewardedAdManager
 import com.breasyclick.data.LogStore
 import com.breasyclick.engine.RunState
 import com.breasyclick.engine.StartResult
@@ -31,6 +40,7 @@ import com.breasyclick.overlay.OverlayService
 import com.breasyclick.service.AutomationAccessibilityService
 import com.breasyclick.util.Apps
 import com.breasyclick.util.StepDescriber
+import com.breasyclick.util.applySystemBarInsets
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
@@ -41,10 +51,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusEngine: TextView
     private lateinit var macrosList: LinearLayout
     private lateinit var switchDebugPaid: Switch
+    private lateinit var cardDraft: View
+    private lateinit var txtDraftTitle: TextView
+    private lateinit var txtDraftInfo: TextView
+
+    private lateinit var rewardedAds: RewardedAdManager
+    private var pendingRunAfterReward: Macro? = null
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* A notificação é opcional; o painel funciona sem ela. */ }
+
+    private val container get() = (application as App).container
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        applySystemBarInsets(findViewById(R.id.mainRoot))
 
         mainScroll = findViewById(R.id.mainScroll)
         statusPermissions = findViewById(R.id.statusPermissions)
@@ -52,8 +76,11 @@ class MainActivity : AppCompatActivity() {
         statusEngine = findViewById(R.id.statusEngine)
         macrosList = findViewById(R.id.macrosList)
         switchDebugPaid = findViewById(R.id.switchDebugPaid)
+        cardDraft = findViewById(R.id.cardDraft)
+        txtDraftTitle = findViewById(R.id.txtDraftTitle)
+        txtDraftInfo = findViewById(R.id.txtDraftInfo)
 
-        val container = (application as App).container
+        switchDebugPaid.visibility = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
         switchDebugPaid.isChecked = container.prefsStore.isDebugPaid()
         switchDebugPaid.setOnCheckedChangeListener { _, isChecked ->
             container.prefsStore.setDebugPaid(isChecked)
@@ -66,17 +93,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnNewMacro).setOnClickListener {
-            if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "Conceda a permissão de sobreposição primeiro.", Toast.LENGTH_SHORT).show()
-                startActivity(Intent(this, PermissionOnboardingActivity::class.java))
-                return@setOnClickListener
-            }
-            container.prefsStore.setSelectedMacroId(null)
-            startActivity(Intent(this, MacroEditorActivity::class.java))
+            openNewRoutine()
         }
 
         findViewById<Button>(R.id.btnAdvancedOptions).setOnClickListener {
-            startActivity(Intent(this, MacroEditorActivity::class.java))
+            openNewRoutine(requireOverlay = false)
         }
 
         findViewById<Button>(R.id.navHome).setOnClickListener {
@@ -90,6 +111,23 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.navAbout).setOnClickListener {
             showAboutDialog()
+        }
+
+        findViewById<Button>(R.id.btnDraftContinue).setOnClickListener {
+            if (container.draftStore.draft() != null) {
+                startActivity(Intent(this, MacroEditorActivity::class.java))
+            }
+        }
+        findViewById<Button>(R.id.btnDraftDiscard).setOnClickListener {
+            BigDialogs.confirm(
+                this,
+                "Descartar o rascunho?",
+                "As ações da rotina em edição serão perdidas.",
+                "Descartar"
+            ) {
+                container.draftStore.discard()
+                refreshStatus()
+            }.show()
         }
 
         findViewById<Button>(R.id.btnExportJson).setOnClickListener {
@@ -128,6 +166,7 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(this, PermissionOnboardingActivity::class.java))
                 return@setOnClickListener
             }
+            requestNotificationsIfNeeded()
             OverlayService.start(this)
         }
 
@@ -136,7 +175,11 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Logs limpos.", Toast.LENGTH_SHORT).show()
         }
 
+        rewardedAds = RewardedAdManager(this)
+        rewardedAds.preload()
+
         observeEngine()
+        observeDraft()
     }
 
     override fun onResume() {
@@ -144,8 +187,74 @@ class MainActivity : AppCompatActivity() {
         refreshStatus()
     }
 
+    /**
+     * Abre uma rotina nova. Se já houver uma em edição, deixa o usuário continuar
+     * ou descartar — o rascunho agora é compartilhado com o painel flutuante.
+     */
+    private fun openNewRoutine(requireOverlay: Boolean = true) {
+        if (requireOverlay && !Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Conceda a permissão de sobreposição primeiro.", Toast.LENGTH_SHORT).show()
+            startActivity(Intent(this, PermissionOnboardingActivity::class.java))
+            return
+        }
+
+        val draft = container.draftStore.draft()
+        if (draft != null && draft.steps.isNotEmpty()) {
+            BigDialogs.choices(
+                this,
+                "Você tem uma rotina em edição",
+                listOf(
+                    BigDialogs.Choice(
+                        "Continuar a rotina",
+                        draft.name.ifBlank { "${draft.steps.size} ação(ões)" }
+                    ) {
+                        startActivity(Intent(this, MacroEditorActivity::class.java))
+                    },
+                    BigDialogs.Choice(
+                        "Começar uma nova",
+                        "A rotina em edição será descartada"
+                    ) {
+                        container.draftStore.discard()
+                        container.draftStore.startNew()
+                        container.prefsStore.setSelectedMacroId(null)
+                        startActivity(Intent(this, MacroEditorActivity::class.java))
+                    }
+                )
+            ).show()
+            return
+        }
+
+        container.draftStore.startNew()
+        container.prefsStore.setSelectedMacroId(null)
+        startActivity(Intent(this, MacroEditorActivity::class.java))
+    }
+
+    /** Abre uma rotina salva, confirmando antes se houver outro rascunho em andamento. */
+    private fun openRoutineForEdit(macro: Macro) {
+        val draft = container.draftStore.draft()
+        if (draft != null && draft.id != macro.id && draft.steps.isNotEmpty()) {
+            BigDialogs.confirm(
+                this,
+                "Descartar a rotina em edição?",
+                "\"${draft.name.ifBlank { "Rotina em edição" }}\" ainda não foi salva.",
+                "Descartar e editar"
+            ) {
+                container.draftStore.load(macro.id)
+                startActivity(
+                    Intent(this, MacroEditorActivity::class.java)
+                        .putExtra(MacroEditorActivity.EXTRA_MACRO_ID, macro.id)
+                )
+            }.show()
+            return
+        }
+        if (draft?.id != macro.id) container.draftStore.load(macro.id)
+        startActivity(
+            Intent(this, MacroEditorActivity::class.java)
+                .putExtra(MacroEditorActivity.EXTRA_MACRO_ID, macro.id)
+        )
+    }
+
     private fun refreshStatus() {
-        val container = (application as App).container
         val acc = isAccessibilityEnabled()
         val overlay = Settings.canDrawOverlays(this)
 
@@ -166,7 +275,23 @@ class MainActivity : AppCompatActivity() {
         val planLabel = if (plan == Plan.PAID) "PRO" else "Grátis"
         statusMacros.text = "Plano: $planLabel • ${macros.size} rotina(s) • $remaining execuções hoje"
 
+        renderDraftCard()
         renderMacros(macros, selected)
+    }
+
+    private fun renderDraftCard() {
+        val draft = container.draftStore.draft()
+        val hasContent = draft != null && draft.steps.isNotEmpty()
+        cardDraft.visibility = if (hasContent) View.VISIBLE else View.GONE
+        if (draft == null || !hasContent) return
+
+        txtDraftTitle.text = draft.name.ifBlank { "Rotina em edição" }
+        val app = if (draft.targetPackage.isNotBlank()) {
+            Apps.label(packageManager, draft.targetPackage)
+        } else {
+            "Aplicativo não escolhido"
+        }
+        txtDraftInfo.text = "$app • ${draft.steps.size} ação(ões)"
     }
 
     private fun renderMacros(macros: List<Macro>, selectedId: String?) {
@@ -182,7 +307,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val container = (application as App).container
         val pm = packageManager
         val inflater = LayoutInflater.from(this)
 
@@ -206,10 +330,7 @@ class MainActivity : AppCompatActivity() {
             item.findViewById<Button>(R.id.btnRunMacro).setOnClickListener { runMacro(macro) }
 
             item.findViewById<Button>(R.id.btnEditMacro).setOnClickListener {
-                startActivity(
-                    Intent(this, MacroEditorActivity::class.java)
-                        .putExtra(MacroEditorActivity.EXTRA_MACRO_ID, macro.id)
-                )
+                openRoutineForEdit(macro)
             }
 
             item.findViewById<Button>(R.id.btnDeleteMacro).setOnClickListener {
@@ -223,6 +344,9 @@ class MainActivity : AppCompatActivity() {
                     if (container.prefsStore.getSelectedMacroId() == macro.id) {
                         container.prefsStore.setSelectedMacroId(null)
                     }
+                    if (container.draftStore.draft()?.id == macro.id) {
+                        container.draftStore.discard()
+                    }
                     refreshStatus()
                 }.show()
             }
@@ -232,7 +356,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun runMacro(macro: Macro) {
-        val container = (application as App).container
         container.prefsStore.setSelectedMacroId(macro.id)
 
         when (val result = container.engine.startOrArm(macro)) {
@@ -245,12 +368,11 @@ class MainActivity : AppCompatActivity() {
                 BigDialogs.toast(this, message)
             }
             is StartResult.LimitReached -> {
-                val message = if (result.canWatchReward) {
-                    "Limite de hoje atingido. Assista um vídeo para ganhar mais execuções."
+                if (result.canWatchReward) {
+                    offerReward(macro)
                 } else {
-                    "Limite de hoje atingido."
+                    BigDialogs.toast(this, "Limite de hoje atingido. Volte amanhã ou vire PRO.")
                 }
-                BigDialogs.toast(this, message)
             }
             StartResult.ServiceNotReady ->
                 BigDialogs.toast(this, "Ative a Acessibilidade do BR Easy Click nas configurações.")
@@ -260,8 +382,45 @@ class MainActivity : AppCompatActivity() {
         refreshStatus()
     }
 
+    private fun offerReward(macro: Macro) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.reward_title)
+            .setMessage(R.string.reward_message)
+            .setPositiveButton(R.string.reward_watch) { _, _ -> watchReward(macro) }
+            .setNegativeButton(R.string.reward_not_now, null)
+            .show()
+    }
+
+    /**
+     * Mostra o anúncio e só executa a rotina depois que ele for fechado
+     * (evita que a automação toque por cima do anúncio).
+     */
+    private fun watchReward(macro: Macro) {
+        pendingRunAfterReward = macro
+        rewardedAds.show(
+            onReward = {
+                container.dailyCounter.grantReward()
+                BigDialogs.toast(this, getString(R.string.reward_granted))
+            },
+            onClosed = { earned ->
+                val pending = pendingRunAfterReward
+                pendingRunAfterReward = null
+                if (earned && pending != null) {
+                    refreshStatus()
+                    runMacro(pending)
+                } else if (!earned) {
+                    BigDialogs.toast(this, getString(R.string.reward_not_earned))
+                }
+            },
+            onUnavailable = { message ->
+                pendingRunAfterReward = null
+                BigDialogs.toast(this, message)
+            }
+        )
+    }
+
     private fun observeEngine() {
-        val engine = (application as App).container.engine
+        val engine = container.engine
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 engine.state.collect { state ->
@@ -270,6 +429,14 @@ class MainActivity : AppCompatActivity() {
                         refreshStatus()
                     }
                 }
+            }
+        }
+    }
+
+    private fun observeDraft() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                container.draftStore.state.collect { renderDraftCard() }
             }
         }
     }
@@ -293,8 +460,17 @@ class MainActivity : AppCompatActivity() {
         return enabled.any { it.resolveInfo.serviceInfo.name == AutomationAccessibilityService::class.java.name }
     }
 
+    private fun requestNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     private fun showAboutDialog() {
-        val prefs = (application as App).container.prefsStore
+        val prefs = container.prefsStore
         val statusText = when {
             prefs.isLifetimePro() -> "Plano: PRO Vitalício"
             prefs.proExpiryDate() > System.currentTimeMillis() -> {
@@ -303,14 +479,18 @@ class MainActivity : AppCompatActivity() {
             }
             else -> "Plano: Grátis (5 rotinas / 5 execuções por dia)"
         }
-        AlertDialog.Builder(this)
+        val builder = AlertDialog.Builder(this)
             .setTitle("Sobre o BR Easy Click")
-            .setMessage("Versão 0.1.0\n\n$statusText\n\nAutomação de toques por rotina, feita para facilitar o dia a dia.")
+            .setMessage(
+                "Versão ${BuildConfig.VERSION_NAME}\n\n$statusText\n\n" +
+                    "Automação de toques por rotina, feita para facilitar o dia a dia."
+            )
             .setPositiveButton("OK", null)
-            .setNeutralButton("Código de acesso") { _, _ ->
-                showProCodeDialog()
-            }
-            .show()
+
+        if (BuildConfig.DEBUG) {
+            builder.setNeutralButton("Código de acesso") { _, _ -> showProCodeDialog() }
+        }
+        builder.show()
     }
 
     private fun showProCodeDialog() {
@@ -320,7 +500,7 @@ class MainActivity : AppCompatActivity() {
             "Digite o código (ex: CC-090526)",
             ""
         ) { code ->
-            val (ok, msg) = (application as App).container.prefsStore.activateProCode(code)
+            val (ok, msg) = container.prefsStore.activateProCode(code)
             BigDialogs.toast(this, msg)
             if (ok) refreshStatus()
         }.show()

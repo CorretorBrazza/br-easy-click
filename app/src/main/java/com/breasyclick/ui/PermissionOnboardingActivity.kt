@@ -14,11 +14,13 @@ import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.TextView
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.breasyclick.R
 import com.breasyclick.service.AutomationAccessibilityService
+import com.breasyclick.util.applySystemBarInsets
 
 class PermissionOnboardingActivity : AppCompatActivity() {
 
@@ -32,8 +34,10 @@ class PermissionOnboardingActivity : AppCompatActivity() {
     ) { refreshStatuses() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_permission_onboarding)
+        applySystemBarInsets(findViewById(R.id.onboardingRoot))
 
         statusAccessibility = findViewById(R.id.statusAccessibility)
         statusOverlay = findViewById(R.id.statusOverlay)

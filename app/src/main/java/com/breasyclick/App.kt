@@ -1,6 +1,7 @@
 package com.breasyclick
 
 import android.app.Application
+import com.google.android.gms.ads.MobileAds
 import timber.log.Timber
 
 class App : Application() {
@@ -9,7 +10,10 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        Timber.plant(Timber.DebugTree())
+        if (BuildConfig.DEBUG) {
+            Timber.plant(Timber.DebugTree())
+        }
         container = AppContainer.get(this)
+        MobileAds.initialize(this)
     }
 }

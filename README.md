@@ -3,15 +3,16 @@
 Automação de cliques por macro no Android (acessibilidade), focada em **produtividade**.
 
 ## Estado atual
-Esqueleto base do projeto (MVP em construção):
 - Modelos de macro/passo/condição/ação (`@Serializable`, `schemaVersion`)
 - Bridge de acessibilidade (`AutomationBridge`) + `AutomationAccessibilityService`
 - Engine com máquina de estados (IDLE/ARMED/RUNNING/COMPLETED/STOPPED/ERROR)
 - Detecção de texto na árvore de acessibilidade (`TextFinder`)
 - Execução de gesto com fallback planejado (tap/swipe)
-- Overlay flutuante com marcadores arrastáveis
+- Overlay flutuante com marcadores arrastáveis e contador de ações
+- Rascunho único compartilhado entre o editor e o painel flutuante (persistente)
 - Onboarding de permissões (Acessibilidade, Overlay, Notificações, Bateria)
-- Contador diário/limites (Free/Paid) e stubs de Billing/Rewarded Ads
+- Contador diário/limites (Free/Paid) e anúncio recompensado integrado
+- Build em API 36 (Android 16) e CI gerando APK debug + AAB assinado
 
 ## Modelo (confirmado)
 - **Free:** 5 macros salvas, 5 execuções/dia + 5 por vídeo recompensado (máx. 2/dia) = teto 15/dia.
@@ -32,11 +33,17 @@ Esqueleto base do projeto (MVP em construção):
 - O app não coleta nem envia conteúdo de tela.
 - Logs podem conter texto lido da tela para depuração e ficam apenas no dispositivo.
 
+## Build e publicação
+- O CI em `.github/workflows/android-apk.yml` roda testes unitários e gera o APK debug.
+- Com os secrets `KEYSTORE_*` configurados, também gera o AAB assinado para o Play.
+- Passo a passo de assinatura, secrets e checklist do Play em [RELEASE.md](RELEASE.md).
+
 ## Play Store (pendências de processo)
 - Preencher o formulário de declaração de Acessibilidade justificando: “automação por macro definida pelo usuário em apps de produtividade”.
 - Justificar `FOREGROUND_SERVICE_SPECIAL_USE` no Play Console conforme o uso real.
 - Publicar política de privacidade.
 - Ads rewarded: MVP usa recompensa client-side; SSV é fase 2 (backend).
+- Billing/assinatura PRO real, UMP/consentimento e tela de privacidade ficam para o Lote B.
 
 ## Referências estudadas
 - Azx8788/AutoClicker (referência de motor/overlay; **sem LICENSE no repo** — não copiar código)
