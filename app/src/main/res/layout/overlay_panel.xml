@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/panelRoot"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
@@ -32,7 +33,7 @@
             android:background="@android:color/transparent"
             android:contentDescription="@string/overlay_play"
             android:src="@android:drawable/ic_media_play"
-            android:tint="@android:color/white" />
+            app:tint="@android:color/white" />
 
         <ImageButton
             android:id="@+id/btnAddPoint"
@@ -41,7 +42,7 @@
             android:background="@android:color/transparent"
             android:contentDescription="@string/overlay_add_point"
             android:src="@android:drawable/ic_input_add"
-            android:tint="@android:color/white" />
+            app:tint="@android:color/white" />
 
         <ImageButton
             android:id="@+id/btnAddSwipe"
@@ -50,7 +51,7 @@
             android:background="@android:color/transparent"
             android:contentDescription="Adicionar deslize"
             android:src="@android:drawable/ic_menu_directions"
-            android:tint="@android:color/white" />
+            app:tint="@android:color/white" />
 
         <ImageButton
             android:id="@+id/btnCaptureText"
@@ -59,7 +60,7 @@
             android:background="@android:color/transparent"
             android:contentDescription="Capturar texto para clicar"
             android:src="@android:drawable/ic_menu_search"
-            android:tint="@android:color/white" />
+            app:tint="@android:color/white" />
 
         <ImageButton
             android:id="@+id/btnSavedMacros"
@@ -68,7 +69,7 @@
             android:background="@android:color/transparent"
             android:contentDescription="Macros salvas"
             android:src="@android:drawable/ic_menu_agenda"
-            android:tint="@android:color/white" />
+            app:tint="@android:color/white" />
 
         <ImageButton
             android:id="@+id/btnToggleVisibility"
@@ -77,7 +78,7 @@
             android:background="@android:color/transparent"
             android:contentDescription="Esconder/mostrar pontos"
             android:src="@android:drawable/ic_menu_view"
-            android:tint="@android:color/white" />
+            app:tint="@android:color/white" />
 
         <ImageButton
             android:id="@+id/btnSaveMacro"
@@ -86,7 +87,7 @@
             android:background="@android:color/transparent"
             android:contentDescription="Salvar macro"
             android:src="@android:drawable/ic_menu_save"
-            android:tint="@android:color/white" />
+            app:tint="@android:color/white" />
 
         <ImageButton
             android:id="@+id/btnClose"
@@ -95,6 +96,6 @@
             android:background="@android:color/transparent"
             android:contentDescription="@string/overlay_close"
             android:src="@android:drawable/ic_menu_close_clear_cancel"
-            android:tint="@android:color/white" />
+            app:tint="@android:color/white" />
     </LinearLayout>
 </LinearLayout>
