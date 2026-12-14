@@ -213,7 +213,7 @@ class OverlayService : Service() {
 
         panelView = view
         playStopButton = playStop
-        panelTitle = view.findViewById(R.id.txtPanelTitle).apply {
+        panelTitle = view.findViewById<TextView>(R.id.txtPanelTitle).apply {
             setOnClickListener { showSpeedDialog() }
         }
         wm.addView(view, params)
