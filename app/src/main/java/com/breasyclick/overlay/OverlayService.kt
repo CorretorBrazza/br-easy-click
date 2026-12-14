@@ -45,6 +45,8 @@ import com.breasyclick.model.TextQuery
 import com.breasyclick.model.Trigger
 import com.breasyclick.service.BridgeRegistry
 import com.breasyclick.util.Apps
+import com.breasyclick.util.MacroValidator
+import com.breasyclick.util.StepDescriber
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -970,11 +972,22 @@ class OverlayService : Service() {
         }
         val group = RadioGroup(this)
         val rbManual = RadioButton(this).apply { text = "Manual (Play)"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId() }
-        val rbRepeat = RadioButton(this).apply { text = "Repetir contínuo"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId() }
         val rbText = RadioButton(this).apply { text = "Quando aparecer texto"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId() }
         group.addView(rbManual)
-        group.addView(rbRepeat)
         group.addView(rbText)
+
+        var repeatPolicy = draft.repeat
+        val repeatButton = Button(this).apply {
+            text = "Repetição: ${StepDescriber.repeatLabel(repeatPolicy)}"
+            setTextColor(0xFFFFFFFF.toInt())
+            isAllCaps = false
+            setOnClickListener {
+                showRepeatPicker(repeatPolicy) { picked ->
+                    repeatPolicy = picked
+                    text = "Repetição: ${StepDescriber.repeatLabel(picked)}"
+                }
+            }
+        }
 
         val textInput = EditText(this).apply {
             hint = "Texto gatilho (ex: Confirmar)"
@@ -984,7 +997,6 @@ class OverlayService : Service() {
 
         val trigger = draft.startTrigger
         when {
-            draft.repeat is RepeatPolicy.Infinite -> rbRepeat.isChecked = true
             trigger is Trigger.OnTextAppear -> rbText.isChecked = true
             else -> rbManual.isChecked = true
         }
@@ -997,6 +1009,7 @@ class OverlayService : Service() {
         layout.addView(nameInput)
         layout.addView(group)
         layout.addView(textInput)
+        layout.addView(repeatButton)
 
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Salvar rotina")
@@ -1014,15 +1027,10 @@ class OverlayService : Service() {
                 } else {
                     Trigger.Manual
                 }
-                val repeat = if (group.checkedRadioButtonId == rbRepeat.id) {
-                    RepeatPolicy.Infinite
-                } else {
-                    RepeatPolicy.Once
-                }
 
                 container.draftStore.setName(name)
                 container.draftStore.setTrigger(newTrigger)
-                container.draftStore.setRepeat(repeat)
+                container.draftStore.setRepeat(repeatPolicy)
 
                 when (val result = container.draftStore.save()) {
                     SaveResult.Ok -> {
@@ -1036,6 +1044,77 @@ class OverlayService : Service() {
                     is SaveResult.LimitReached -> toast("Limite de rotinas atingido (${result.max}).")
                     is SaveResult.Invalid -> toast("Não foi possível salvar: ${result.reason}")
                 }
+            }
+        }
+        dialog.show()
+    }
+
+    /** Escolha da repetição no painel flutuante (os diálogos viram overlay). */
+    private fun showRepeatPicker(current: RepeatPolicy, onPicked: (RepeatPolicy) -> Unit) {
+        val options = arrayOf("Uma vez", "Várias vezes...", "Por um tempo...", "Repetir até parar")
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Repetição da rotina")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> onPicked(RepeatPolicy.Once)
+                    1 -> {
+                        val initial = (current as? RepeatPolicy.N)?.count?.toLong() ?: 5L
+                        promptOverlayNumber("Quantas vezes repetir?", "Ex.: 10", initial) { value ->
+                            onPicked(RepeatPolicy.N(value.coerceAtMost(10_000L).toInt()))
+                        }
+                    }
+                    2 -> {
+                        val initial = ((current as? RepeatPolicy.ForDuration)?.ms ?: 60_000L) / 1000L
+                        promptOverlayNumber(
+                            "Tempo total (segundos)",
+                            "Ex.: 300 = 5 minutos",
+                            initial.coerceAtLeast(1L)
+                        ) { value ->
+                            val ms = (value * 1000L).coerceIn(
+                                MacroValidator.MIN_DURATION_MS,
+                                MacroValidator.MAX_DURATION_MS
+                            )
+                            onPicked(RepeatPolicy.ForDuration(ms))
+                        }
+                    }
+                    else -> onPicked(RepeatPolicy.Infinite)
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .create()
+        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        dialog.show()
+    }
+
+    private fun promptOverlayNumber(
+        title: String,
+        hint: String,
+        initial: Long,
+        onOk: (Long) -> Unit
+    ) {
+        val input = EditText(this).apply {
+            this.hint = hint
+            setText(initial.toString())
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFFAAAAAA.toInt())
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton("OK", null)
+            .setNegativeButton("Cancelar", null)
+            .create()
+        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = input.text.toString().trim().toLongOrNull()
+                if (value == null || value <= 0L) {
+                    input.error = "Digite um número maior que zero"
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                onOk(value)
             }
         }
         dialog.show()

@@ -3,6 +3,7 @@ package com.breasyclick.engine
 import com.breasyclick.billing.DailyCounter
 import com.breasyclick.data.LogStore
 import com.breasyclick.model.Action
+import com.breasyclick.model.Branch
 import com.breasyclick.model.Condition
 import com.breasyclick.model.FailurePolicy
 import com.breasyclick.model.Macro
@@ -170,13 +171,18 @@ class AutomationEngine(
             }
             delay(START_SETTLE_MS)
 
-            val iterations = when (val r = macro.repeat) {
+            val repeat = macro.repeat
+            val durationEnd = (repeat as? RepeatPolicy.ForDuration)
+                ?.let { System.currentTimeMillis() + it.ms.coerceAtLeast(0L) }
+            val iterations = when (repeat) {
                 RepeatPolicy.Once -> 1
-                is RepeatPolicy.N -> r.count.coerceAtLeast(1)
+                is RepeatPolicy.N -> repeat.count.coerceAtLeast(1)
                 RepeatPolicy.Infinite -> Int.MAX_VALUE
+                is RepeatPolicy.ForDuration -> Int.MAX_VALUE
             }
             var iter = 0
             while (currentCoroutineContext().isActive && iter < iterations) {
+                if (durationEnd != null && System.currentTimeMillis() >= durationEnd) break
                 iter++
                 var idx = 0
                 var jumps = 0
@@ -198,6 +204,12 @@ class AutomationEngine(
                                 _state.value = RunState.Error.Timeout(macro.id, idx)
                                 return
                             }
+                        }
+                        // "Voltar ao início": encerra esta volta e começa outra.
+                        StepOutcome.Restart -> break
+                        StepOutcome.StopMacro -> {
+                            _state.value = RunState.Completed(macro.id, iter)
+                            return
                         }
                         StepOutcome.Cancelled -> {
                             _state.value = RunState.Stopped(macro.id)
@@ -221,6 +233,12 @@ class AutomationEngine(
         data object Skip : StepOutcome()
         data class JumpTo(val targetIndex: Int) : StepOutcome()
         data object Cancelled : StepOutcome()
+
+        /** "Voltar ao início da rotina": começa uma nova volta. */
+        data object Restart : StepOutcome()
+
+        /** "Parar rotina": encerra tudo imediatamente. */
+        data object StopMacro : StepOutcome()
         data class StopWithError(val error: RunState.Error) : StepOutcome()
     }
 
@@ -275,19 +293,30 @@ class AutomationEngine(
             }
 
             is Action.IfElse -> {
+                _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.WAITING_CONDITION, iter)
                 val branchSteps = selectIfElseBranch(bridge, action)
                 for ((bIdx, bStep) in branchSteps.withIndex()) {
                     if (!currentCoroutineContext().isActive) return StepOutcome.Cancelled
                     when (val outcome = runStep(macro, bStep, bIdx, iter)) {
                         StepOutcome.Ok, StepOutcome.Skip -> Unit
                         is StepOutcome.JumpTo -> Unit
-                        StepOutcome.Cancelled -> return StepOutcome.Cancelled
+                        StepOutcome.Cancelled, StepOutcome.Restart, StepOutcome.StopMacro -> return outcome
                         is StepOutcome.StopWithError -> if (macro.stopOnError) return outcome
                     }
                 }
                 _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.POST_DELAY, iter)
                 pauseBetweenActions(macro)
                 return StepOutcome.Ok
+            }
+
+            Action.GoToStart -> {
+                _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.EXECUTING_ACTION, iter)
+                return StepOutcome.Restart
+            }
+
+            Action.Stop -> {
+                _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.EXECUTING_ACTION, iter)
+                return StepOutcome.StopMacro
             }
 
             else -> Unit
@@ -320,18 +349,30 @@ class AutomationEngine(
         return applyFailure(step, lastError ?: RunState.Error.GestureFailed(macro.id, idx, "falha desconhecida"))
     }
 
-    private fun selectIfElseBranch(bridge: AutomationBridge, ifElse: Action.IfElse): List<Step> {
-        for (branch in ifElse.branches) {
-            val matched = when (val c = branch.condition) {
-                Condition.None -> true
-                is Condition.Delay -> true
-                is Condition.TextAppear -> bridge.findNodes(c.query).isNotEmpty()
-                is Condition.TextDisappear -> bridge.findNodes(c.query).isEmpty()
+    private suspend fun selectIfElseBranch(
+        bridge: AutomationBridge,
+        ifElse: Action.IfElse
+    ): List<Step> {
+        val waitMs = ifElse.waitMs.coerceAtLeast(0L)
+        val deadline = System.currentTimeMillis() + waitMs
+        while (currentCoroutineContext().isActive) {
+            for (branch in ifElse.branches) {
+                if (branchMatches(bridge, branch)) return branch.steps
             }
-            if (matched) return branch.steps
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0L) break
+            delay(remaining.coerceAtMost(IFELSE_POLL_MS))
         }
         return ifElse.elseSteps
     }
+
+    private fun branchMatches(bridge: AutomationBridge, branch: Branch): Boolean =
+        when (val c = branch.condition) {
+            Condition.None -> true
+            is Condition.Delay -> true
+            is Condition.TextAppear -> bridge.findNodes(c.query).isNotEmpty()
+            is Condition.TextDisappear -> bridge.findNodes(c.query).isEmpty()
+        }
 
     /**
      * Respiro entre um toque e o próximo. Usa sempre o intervalo da rotina:
@@ -386,6 +427,9 @@ class AutomationEngine(
         const val POLL_INTERVAL_MS = 400L
         const val FIRE_COOLDOWN_MS = 1500L
         const val FOREGROUND_WAKE_TIMEOUT_MS = 2000L
+
+        /** Intervalo de checagem da condição da regra "Se...". */
+        const val IFELSE_POLL_MS = 250L
 
         /** Tempo para o usuário abrir o app alvo antes de começar a rotina. */
         const val START_FOREGROUND_TIMEOUT_MS = 15_000L

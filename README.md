@@ -9,6 +9,8 @@ Automação de cliques por macro no Android (acessibilidade), focada em **produt
 - Detecção de texto na árvore de acessibilidade (`TextFinder`)
 - Execução de gesto com fallback: toque por coordenada, por texto e por centro do nó
 - Intervalo global entre toques (padrão 700 ms) com presets no editor e no painel
+- Repetição configurável: uma vez, N vezes, por um tempo ou até parar
+- Regra "Se..." com espera da condição, várias ações por ramo, senão e ações Parar/Voltar ao início
 - Captura por toque estilo autoclicker: cada toque na tela vira um ponto exato
 - Overlay flutuante com marcadores, contador de ações e ocultação durante a execução
 - Rascunho único compartilhado entre o editor e o painel flutuante (persistente)

@@ -37,6 +37,8 @@ object StepDescriber {
             "Esperar o texto \"${action.query.value}\" $verb (até ${formatSeconds(action.timeoutMs)})"
         }
         is Action.IfElse -> describeIfElse(action)
+        Action.Stop -> "Parar a rotina"
+        Action.GoToStart -> "Voltar ao início da rotina"
     }
 
     fun describeCondition(condition: Condition): String? = when (condition) {
@@ -55,6 +57,7 @@ object StepDescriber {
         RepeatPolicy.Once -> "Uma vez"
         is RepeatPolicy.N -> "${repeat.count} vezes"
         RepeatPolicy.Infinite -> "Repetir até parar"
+        is RepeatPolicy.ForDuration -> "Por ${formatDuration(repeat.ms)}"
     }
 
     fun query(value: String): TextQuery = TextQuery(value.trim())
@@ -71,24 +74,40 @@ object StepDescriber {
 
     private fun describeIfElse(action: Action.IfElse): String {
         val first: Branch? = action.branches.firstOrNull()
+        val wait = if (action.waitMs > 0) " (até ${formatDuration(action.waitMs)})" else ""
         if (first == null) {
             val elseAction = action.elseSteps.firstOrNull()
             return elseAction?.let { "Senão: ${describeAction(it.action)}" } ?: "Regra vazia"
         }
 
         val condition = describeCondition(first.condition) ?: "Sempre que executar"
-        val thenAction = first.steps.firstOrNull()
-            ?.let { describeAction(it.action) }
-            ?: "não fazer nada"
+        val thenAction = when {
+            first.steps.isEmpty() -> "não fazer nada"
+            first.steps.size == 1 -> describeAction(first.steps[0].action)
+            else -> "${first.steps.size} ações"
+        }
         val elseAction = action.elseSteps.firstOrNull()
-            ?.let { " • senão: ${describeAction(it.action)}" }
+            ?.let {
+                val label = if (action.elseSteps.size == 1) {
+                    describeAction(it.action)
+                } else {
+                    "${action.elseSteps.size} ações"
+                }
+                " • senão: $label"
+            }
             .orEmpty()
         val extra = if (action.branches.size > 1) {
             " (+${action.branches.size - 1} regra(s))"
         } else {
             ""
         }
-        return "$condition → $thenAction$elseAction$extra"
+        return "$condition$wait → $thenAction$elseAction$extra"
+    }
+
+    private fun formatDuration(ms: Long): String = when {
+        ms >= 60_000L && ms % 60_000L == 0L -> "${ms / 60_000L} min"
+        ms >= 60_000L -> String.format(Locale("pt", "BR"), "%.1f min", ms / 60_000.0)
+        else -> formatSeconds(ms)
     }
 
     private fun formatSeconds(ms: Long): String {

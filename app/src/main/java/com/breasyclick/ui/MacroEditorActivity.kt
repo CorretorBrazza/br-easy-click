@@ -31,10 +31,12 @@ import com.breasyclick.model.Branch
 import com.breasyclick.model.Condition
 import com.breasyclick.model.GlobalKind
 import com.breasyclick.model.Macro
+import com.breasyclick.model.RepeatPolicy
 import com.breasyclick.model.Step
 import com.breasyclick.model.Trigger
 import com.breasyclick.overlay.OverlayService
 import com.breasyclick.util.Apps
+import com.breasyclick.util.MacroValidator
 import com.breasyclick.util.StepDescriber
 import com.breasyclick.util.applySystemBarInsets
 import kotlinx.coroutines.launch
@@ -46,6 +48,7 @@ class MacroEditorActivity : AppCompatActivity() {
     private lateinit var triggerSpinner: Spinner
     private lateinit var triggerTextInput: EditText
     private lateinit var intervalButton: Button
+    private lateinit var repeatButton: Button
     private lateinit var stepsContainer: LinearLayout
     private lateinit var statusText: TextView
 
@@ -66,6 +69,7 @@ class MacroEditorActivity : AppCompatActivity() {
         triggerSpinner = findViewById(R.id.spinnerTrigger)
         triggerTextInput = findViewById(R.id.inputTriggerText)
         intervalButton = findViewById(R.id.btnInterval)
+        repeatButton = findViewById(R.id.btnRepeat)
         stepsContainer = findViewById(R.id.stepsContainer)
         statusText = findViewById(R.id.textEditorStatus)
 
@@ -75,6 +79,7 @@ class MacroEditorActivity : AppCompatActivity() {
             arrayOf("Quando eu apertar ▶", "Quando aparecer um texto")
         )
         intervalButton.setOnClickListener { showIntervalDialog() }
+        repeatButton.setOnClickListener { showRepeatDialog() }
 
         triggerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -151,6 +156,7 @@ class MacroEditorActivity : AppCompatActivity() {
             packageInput.setSelection(packageInput.text.length)
         }
         intervalButton.text = "Velocidade: ${intervalLabel(draft.intervalMs)} entre toques"
+        repeatButton.text = "Repetição: ${StepDescriber.repeatLabel(draft.repeat)}"
         val wantedPosition = if (draft.startTrigger is Trigger.OnTextAppear) 1 else 0
         if (triggerSpinner.selectedItemPosition != wantedPosition) {
             triggerSpinner.setSelection(wantedPosition)
@@ -165,7 +171,8 @@ class MacroEditorActivity : AppCompatActivity() {
         renderSteps(draft.steps)
         statusText.text = when {
             draft.steps.isEmpty() -> "Nenhuma ação ainda."
-            else -> "${draft.steps.size} ação(ões) • ${intervalLabel(draft.intervalMs)} entre toques."
+            else -> "${draft.steps.size} ação(ões) • ${intervalLabel(draft.intervalMs)} entre toques • " +
+                StepDescriber.repeatLabel(draft.repeat) + "."
         }
     }
 
@@ -190,6 +197,61 @@ class MacroEditorActivity : AppCompatActivity() {
     private fun intervalLabel(ms: Long): String =
         if (ms % 1000L == 0L) "${ms / 1000} s"
         else String.format(java.util.Locale("pt", "BR"), "%.1f s", ms / 1000.0)
+
+    private fun showRepeatDialog() {
+        val current = draftStore.draft()?.repeat ?: RepeatPolicy.Once
+        val countTitle = (current as? RepeatPolicy.N)?.let { "✓ Várias vezes (${it.count}x)" } ?: "Várias vezes"
+        val durationTitle = (current as? RepeatPolicy.ForDuration)?.let { "✓ ${StepDescriber.repeatLabel(it)}" } ?: "Por um tempo"
+        val choices = listOf(
+            BigDialogs.Choice(
+                if (current == RepeatPolicy.Once) "✓ Uma vez" else "Uma vez",
+                "Executa a rotina uma única vez"
+            ) { draftStore.setRepeat(RepeatPolicy.Once) },
+            BigDialogs.Choice(countTitle, "Escolha quantas vezes (ex.: 10)") { promptRepeatCount() },
+            BigDialogs.Choice(durationTitle, "Repete até o tempo acabar") { promptRepeatDuration() },
+            BigDialogs.Choice(
+                if (current == RepeatPolicy.Infinite) "✓ Repetir até parar" else "Repetir até parar",
+                "Fica repetindo até você apertar parar"
+            ) { draftStore.setRepeat(RepeatPolicy.Infinite) }
+        )
+        BigDialogs.choices(this, "Repetição da rotina", choices).show()
+    }
+
+    private fun promptRepeatCount() {
+        val initial = (draftStore.draft()?.repeat as? RepeatPolicy.N)?.count?.toLong() ?: 5L
+        BigDialogs.promptNumber(this, "Quantas vezes repetir?", "Ex.: 10", initial) { count ->
+            val safe = count.coerceIn(1L, 10_000L)
+            val policy = RepeatPolicy.N(safe.toInt())
+            draftStore.setRepeat(policy)
+            BigDialogs.toast(this, "Repetição: ${StepDescriber.repeatLabel(policy)}")
+        }.show()
+    }
+
+    private fun promptRepeatDuration() {
+        val presets = listOf(
+            30_000L to "30 segundos",
+            60_000L to "1 minuto",
+            5 * 60_000L to "5 minutos",
+            10 * 60_000L to "10 minutos",
+            30 * 60_000L to "30 minutos",
+            60 * 60_000L to "1 hora"
+        )
+        val choices = presets.map { (ms, label) ->
+            BigDialogs.Choice(label) { setRepeatDuration(ms) }
+        } + BigDialogs.Choice("Outro tempo", "Digitar em segundos") {
+            BigDialogs.promptNumber(this, "Tempo total (segundos)", "Ex.: 45", 45L) { seconds ->
+                setRepeatDuration(seconds * 1000L)
+            }.show()
+        }
+        BigDialogs.choices(this, "Repetir por quanto tempo?", choices).show()
+    }
+
+    private fun setRepeatDuration(ms: Long) {
+        val safe = ms.coerceIn(MacroValidator.MIN_DURATION_MS, MacroValidator.MAX_DURATION_MS)
+        val policy = RepeatPolicy.ForDuration(safe)
+        draftStore.setRepeat(policy)
+        BigDialogs.toast(this, "Repetição: ${StepDescriber.repeatLabel(policy)}")
+    }
 
     override fun onDestroy() {
         val draft = draftStore.draft()
@@ -246,7 +308,13 @@ class MacroEditorActivity : AppCompatActivity() {
                 BigDialogs.Choice("Esperar um texto", "Continua quando o texto aparecer ou sumir") { chooseWaitText() },
                 BigDialogs.Choice("Deslizar na tela", "Rolar para cima, baixo ou para os lados") { chooseSwipe() },
                 BigDialogs.Choice("Botão do celular", "Voltar, tela inicial ou notificações") { chooseGlobal() },
-                BigDialogs.Choice("Regra \"Se...\"", "Fazer algo só se um texto aparecer") { showIfElseBuilderDialog() }
+                BigDialogs.Choice("Regra \"Se...\"", "Fazer algo só se um texto aparecer") { showIfElseBuilderDialog() },
+                BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do primeiro clique") {
+                    addStep(Step(name = "Voltar ao início", action = Action.GoToStart))
+                },
+                BigDialogs.Choice("Parar a rotina", "Termina tudo na hora (end)") {
+                    addStep(Step(name = "Parar a rotina", action = Action.Stop))
+                }
             )
         ).show()
     }
@@ -374,109 +442,176 @@ class MacroEditorActivity : AppCompatActivity() {
     }
 
     private fun showIfElseBuilderDialog() {
-        val branches = mutableListOf<Branch>()
-        val elseSteps = mutableListOf<Step>()
+        IfElseBuilder { branches, elseSteps, waitMs ->
+            commitIfElse(branches, elseSteps, waitMs)
+        }.start()
+    }
 
-        fun promptBranch() {
-            val condSpinner = Spinner(this).apply {
+    private fun commitIfElse(branches: List<Branch>, elseSteps: List<Step>, waitMs: Long) {
+        val extra = if (elseSteps.isEmpty()) "" else " + senão"
+        val waitText = if (waitMs > 0) " (espera ${waitMs / 1000}s)" else ""
+        addStep(
+            Step(
+                name = "Regra (${branches.size} condição(ões)$extra)$waitText",
+                action = Action.IfElse(
+                    branches = branches.toList(),
+                    elseSteps = elseSteps.toList(),
+                    waitMs = waitMs
+                )
+            )
+        )
+    }
+
+    /**
+     * Construtor da regra "Se...": condição com espera opcional, várias ações no
+     * ramo "se", ramo "senão" com várias ações e possibilidade de outra condição.
+     */
+    private inner class IfElseBuilder(
+        private val onDone: (List<Branch>, List<Step>, Long) -> Unit
+    ) {
+        private val branches = mutableListOf<Branch>()
+        private val elseSteps = mutableListOf<Step>()
+        private var waitMs = 0L
+
+        fun start() = promptCondition()
+
+        private fun promptCondition() {
+            val condSpinner = Spinner(this@MacroEditorActivity).apply {
                 adapter = ArrayAdapter(
                     this@MacroEditorActivity,
                     android.R.layout.simple_spinner_dropdown_item,
                     arrayOf("Texto aparece", "Texto NÃO aparece")
                 )
             }
-            val condInput = EditText(this).apply { hint = "Texto da condição (ex: Aceitar)" }
-            val actionSpinner = Spinner(this).apply {
-                adapter = ArrayAdapter(
-                    this@MacroEditorActivity,
-                    android.R.layout.simple_spinner_dropdown_item,
-                    arrayOf("Tocar no texto", "Voltar", "Tela inicial", "Esperar 1 segundo")
-                )
+            val condInput = EditText(this@MacroEditorActivity).apply {
+                hint = "Texto da condição (ex: Aceitar)"
             }
-            val clickInput = EditText(this).apply { hint = "Texto para tocar (vazio = mesmo da condição)" }
-            val layout = LinearLayout(this).apply {
+            val waitInput = EditText(this@MacroEditorActivity).apply {
+                hint = "Esperar até (segundos). 0 = olhar na hora"
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            }
+            val layout = LinearLayout(this@MacroEditorActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(48, 24, 48, 8)
                 addView(condSpinner)
                 addView(condInput)
-                addView(actionSpinner)
-                addView(clickInput)
+                if (branches.isEmpty()) addView(waitInput)
             }
-
-            fun buildBranch(): Branch? {
-                val condText = condInput.text.toString().trim()
-                if (condText.isEmpty()) return null
-                val cond = if (condSpinner.selectedItemPosition == 1) {
-                    Condition.TextDisappear(StepDescriber.query(condText))
-                } else {
-                    Condition.TextAppear(StepDescriber.query(condText))
-                }
-                val action = when (actionSpinner.selectedItemPosition) {
-                    1 -> Action.Global(GlobalKind.BACK)
-                    2 -> Action.Global(GlobalKind.HOME)
-                    3 -> Action.Wait(1000)
-                    else -> {
-                        val target = clickInput.text.toString().trim().ifEmpty { condText }
-                        Action.TapNode(StepDescriber.query(target))
-                    }
-                }
-                return Branch(
-                    condition = cond,
-                    steps = listOf(Step(name = "Regra", action = action))
-                )
-            }
-
             val title = if (branches.isEmpty()) "Quando..." else "Senão, quando..."
-            AlertDialog.Builder(this)
+            val dialog = AlertDialog.Builder(this@MacroEditorActivity)
                 .setTitle(title)
                 .setView(layout)
-                .setPositiveButton("Adicionar outra regra") { _, _ ->
-                    buildBranch()?.let { branches.add(it) }
-                    promptBranch()
-                }
-                .setNeutralButton("Concluir") { _, _ ->
-                    buildBranch()?.let { branches.add(it) }
-                    if (branches.isEmpty()) {
-                        BigDialogs.toast(this, "Preencha o texto da condição.")
-                        return@setNeutralButton
-                    }
-                    askIfElseFallback(branches, elseSteps)
-                }
+                .setPositiveButton("Continuar", null)
                 .setNegativeButton("Cancelar", null)
-                .show()
-        }
-        promptBranch()
-    }
-
-    private fun askIfElseFallback(branches: MutableList<Branch>, elseSteps: MutableList<Step>) {
-        BigDialogs.choices(
-            this,
-            "Se nenhuma regra acontecer...",
-            listOf(
-                BigDialogs.Choice("Não fazer nada") { commitIfElse(branches, elseSteps) },
-                BigDialogs.Choice("Tocar em um texto", "Ex.: botão Cancelar") {
-                    BigDialogs.promptText(this, "Texto para tocar no \"senão\"", "Ex.: Cancelar", "") { text ->
-                        elseSteps.add(
-                            Step(
-                                name = "Senão: tocar em \"$text\"",
-                                action = Action.TapNode(StepDescriber.query(text))
-                            )
-                        )
-                        commitIfElse(branches, elseSteps)
-                    }.show()
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val text = condInput.text.toString().trim()
+                    if (text.isEmpty()) {
+                        condInput.error = "Digite o texto da condição"
+                        return@setOnClickListener
+                    }
+                    val condition = if (condSpinner.selectedItemPosition == 1) {
+                        Condition.TextDisappear(StepDescriber.query(text))
+                    } else {
+                        Condition.TextAppear(StepDescriber.query(text))
+                    }
+                    if (branches.isEmpty()) {
+                        val seconds = waitInput.text.toString().trim().toLongOrNull() ?: 0L
+                        waitMs = (seconds * 1000L).coerceIn(0L, 10 * 60 * 1000L)
+                    }
+                    dialog.dismiss()
+                    collectThenSteps(condition)
                 }
-            )
-        ).show()
-    }
+            }
+            dialog.show()
+        }
 
-    private fun commitIfElse(branches: List<Branch>, elseSteps: List<Step>) {
-        val extra = if (elseSteps.isEmpty()) "" else " + senão"
-        addStep(
-            Step(
-                name = "Regra (${branches.size} condição(ões)$extra)",
-                action = Action.IfElse(branches = branches.toList(), elseSteps = elseSteps.toList())
-            )
-        )
+        private fun collectThenSteps(condition: Condition) {
+            val thenSteps = mutableListOf<Step>()
+            collectActions(thenSteps, "Se acontecer: o que fazer?", "Se") {
+                branches.add(Branch(condition = condition, steps = thenSteps.toList()))
+                askFallback()
+            }
+        }
+
+        private fun askFallback() {
+            BigDialogs.choices(
+                this@MacroEditorActivity,
+                "E se a condição não acontecer?",
+                listOf(
+                    BigDialogs.Choice("Não fazer nada", "A rotina segue normalmente") {
+                        onDone(branches, elseSteps, waitMs)
+                    },
+                    BigDialogs.Choice("Fazer algo no senão", "Ex.: voltar ao início da rotina") {
+                        val list = mutableListOf<Step>()
+                        collectActions(list, "Senão: o que fazer?", "Senão") {
+                            elseSteps.addAll(list)
+                            onDone(branches, elseSteps, waitMs)
+                        }
+                    },
+                    BigDialogs.Choice("Testar outro texto antes", "Senão, se aparecer outro texto...") {
+                        promptCondition()
+                    }
+                )
+            ).show()
+        }
+
+        private fun collectActions(
+            target: MutableList<Step>,
+            title: String,
+            prefix: String,
+            onFinish: () -> Unit
+        ) {
+            val choices = mutableListOf<BigDialogs.Choice>()
+            choices += BigDialogs.Choice("Tocar em um texto", "Ex.: botão \"Aceitar\"") {
+                BigDialogs.promptText(
+                    this@MacroEditorActivity,
+                    "Texto para tocar",
+                    "Ex.: Aceitar",
+                    ""
+                ) { text ->
+                    target.add(
+                        Step(
+                            name = "$prefix: tocar em \"$text\"",
+                            action = Action.TapNode(StepDescriber.query(text))
+                        )
+                    )
+                    collectActions(target, title, prefix, onFinish)
+                }.show()
+            }
+            choices += BigDialogs.Choice("Esperar um tempo", "Pausa antes da próxima ação") {
+                BigDialogs.promptNumber(
+                    this@MacroEditorActivity,
+                    "Quanto tempo esperar?",
+                    "Segundos (ex.: 2)",
+                    2L
+                ) { seconds ->
+                    val ms = (seconds * 1000L).coerceAtLeast(100L)
+                    target.add(Step(name = "$prefix: esperar ${seconds}s", action = Action.Wait(ms)))
+                    collectActions(target, title, prefix, onFinish)
+                }.show()
+            }
+            choices += BigDialogs.Choice("Botão do celular", "Voltar, tela inicial ou notificações") {
+                showGlobalPicker { kind, label ->
+                    target.add(Step(name = "$prefix: ${label.lowercase()}", action = Action.Global(kind)))
+                    collectActions(target, title, prefix, onFinish)
+                }
+            }
+            choices += BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do primeiro clique") {
+                target.add(Step(name = "Voltar ao início", action = Action.GoToStart))
+                collectActions(target, title, prefix, onFinish)
+            }
+            choices += BigDialogs.Choice("Parar a rotina", "Termina tudo na hora (end)") {
+                target.add(Step(name = "Parar a rotina", action = Action.Stop))
+                collectActions(target, title, prefix, onFinish)
+            }
+            choices += BigDialogs.Choice(
+                "Concluir",
+                if (target.isEmpty()) "Nenhuma ação neste ramo" else "${target.size} ação(ões) adicionada(s)"
+            ) { onFinish() }
+            BigDialogs.choices(this@MacroEditorActivity, title, choices).show()
+        }
     }
 
     private fun showEditStepDialog(index: Int) {
@@ -559,10 +694,30 @@ class MacroEditorActivity : AppCompatActivity() {
                 }
             }
 
-            is Action.IfElse -> choices += BigDialogs.Choice("Recriar a regra", "Apaga esta regra e cria outra") {
-                draftStore.remove(step.id)
-                showIfElseBuilderDialog()
+            is Action.IfElse -> {
+                val waitLabel = if (current.waitMs > 0) "${current.waitMs / 1000}s" else "na hora"
+                choices += BigDialogs.Choice(
+                    "Mudar a espera da condição",
+                    "Hoje: $waitLabel"
+                ) {
+                    BigDialogs.promptNumber(
+                        this,
+                        "Esperar a condição por (segundos)",
+                        "0 = olhar na hora",
+                        current.waitMs / 1000L
+                    ) { seconds ->
+                        updateStep(step) {
+                            it.copy(action = current.copy(waitMs = (seconds * 1000L).coerceAtLeast(0L)))
+                        }
+                    }.show()
+                }
+                choices += BigDialogs.Choice("Recriar a regra", "Apaga esta regra e cria outra") {
+                    draftStore.remove(step.id)
+                    showIfElseBuilderDialog()
+                }
             }
+
+            Action.Stop, Action.GoToStart -> Unit
         }
 
         if (choices.isEmpty()) {
@@ -649,6 +804,8 @@ class MacroEditorActivity : AppCompatActivity() {
             is Action.Wait -> StepDescriber.describeAction(action)
             is Action.WaitText -> "Esperar um texto"
             is Action.IfElse -> "Regra condicional"
+            Action.Stop -> "Parar a rotina"
+            Action.GoToStart -> "Voltar ao início"
         }
     }
 

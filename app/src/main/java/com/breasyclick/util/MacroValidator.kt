@@ -15,6 +15,10 @@ object MacroValidator {
 
     private const val MAX_WAIT_MS = 10 * 60 * 1000L
 
+    /** Tempo total de uma rotina "por X tempo": de 1 segundo a 24 horas. */
+    const val MIN_DURATION_MS = 1_000L
+    const val MAX_DURATION_MS = 24 * 60 * 60 * 1000L
+
     sealed class Result {
         data object Ok : Result()
         data class Warn(val reason: String) : Result()
@@ -49,6 +53,11 @@ object MacroValidator {
         }
         (macro.repeat as? RepeatPolicy.N)?.let {
             if (it.count <= 0) return Result.Error("A repetição deve ser maior que zero")
+        }
+        (macro.repeat as? RepeatPolicy.ForDuration)?.let {
+            if (it.ms < MIN_DURATION_MS || it.ms > MAX_DURATION_MS) {
+                return Result.Error("O tempo da repetição deve ficar entre 1 segundo e 24 horas")
+            }
         }
         if (macro.intervalMs < Macro.MIN_INTERVAL_MS || macro.intervalMs > Macro.MAX_INTERVAL_MS) {
             return Result.Error(
@@ -96,6 +105,9 @@ object MacroValidator {
                 if (action.branches.isEmpty() && action.elseSteps.isEmpty()) {
                     return Result.Error("$label: regra condicional vazia")
                 }
+                if (action.waitMs < 0 || action.waitMs > MAX_WAIT_MS) {
+                    return Result.Error("$label: tempo de espera da condição inválido")
+                }
                 action.branches.forEachIndexed { branchIndex, branch ->
                     validateBranch(branch, "$label, regra ${branchIndex + 1}")?.let { return it }
                 }
@@ -103,6 +115,8 @@ object MacroValidator {
                     validateStep(elseStep, "$label, senão ${elseIndex + 1}")?.let { return it }
                 }
             }
+
+            Action.Stop, Action.GoToStart -> Unit
         }
 
         val timeout = step.timeoutMs

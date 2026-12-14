@@ -108,8 +108,20 @@ sealed class Action {
     @SerialName("if_else")
     data class IfElse(
         val branches: List<Branch> = emptyList(),
-        val elseSteps: List<Step> = emptyList()
+        val elseSteps: List<Step> = emptyList(),
+        /** Quanto esperar (ms) por alguma condição antes de seguir para o "senão". 0 = checar na hora. */
+        val waitMs: Long = 0
     ) : Action()
+
+    /** Encerra a rotina imediatamente (o "end"). */
+    @Serializable
+    @SerialName("stop")
+    data object Stop : Action()
+
+    /** Volta para a primeira ação da rotina. */
+    @Serializable
+    @SerialName("go_start")
+    data object GoToStart : Action()
 
     /** Espera simples. Substitui a antiga Condition.Delay (que criava um toque fantasma). */
     @Serializable
@@ -182,6 +194,11 @@ sealed class RepeatPolicy {
     @Serializable
     @SerialName("infinite")
     data object Infinite : RepeatPolicy()
+
+    /** Executa a rotina repetidamente até completar [ms] de tempo total. */
+    @Serializable
+    @SerialName("for_duration")
+    data class ForDuration(val ms: Long) : RepeatPolicy()
 }
 
 enum class Plan { FREE, PAID }
