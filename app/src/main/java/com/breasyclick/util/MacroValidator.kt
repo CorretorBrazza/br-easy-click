@@ -50,6 +50,12 @@ object MacroValidator {
         (macro.repeat as? RepeatPolicy.N)?.let {
             if (it.count <= 0) return Result.Error("A repetição deve ser maior que zero")
         }
+        if (macro.intervalMs < Macro.MIN_INTERVAL_MS || macro.intervalMs > Macro.MAX_INTERVAL_MS) {
+            return Result.Error(
+                "O intervalo entre toques deve ficar entre ${Macro.MIN_INTERVAL_MS} e " +
+                    "${Macro.MAX_INTERVAL_MS} ms"
+            )
+        }
 
         macro.steps.forEachIndexed { index, step ->
             validateStep(step, "Ação ${index + 1}")?.let { return it }

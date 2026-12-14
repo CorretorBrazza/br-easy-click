@@ -7,8 +7,10 @@ Automação de cliques por macro no Android (acessibilidade), focada em **produt
 - Bridge de acessibilidade (`AutomationBridge`) + `AutomationAccessibilityService`
 - Engine com máquina de estados (IDLE/ARMED/RUNNING/COMPLETED/STOPPED/ERROR)
 - Detecção de texto na árvore de acessibilidade (`TextFinder`)
-- Execução de gesto com fallback planejado (tap/swipe)
-- Overlay flutuante com marcadores arrastáveis e contador de ações
+- Execução de gesto com fallback: toque por coordenada, por texto e por centro do nó
+- Intervalo global entre toques (padrão 700 ms) com presets no editor e no painel
+- Captura por toque estilo autoclicker: cada toque na tela vira um ponto exato
+- Overlay flutuante com marcadores, contador de ações e ocultação durante a execução
 - Rascunho único compartilhado entre o editor e o painel flutuante (persistente)
 - Onboarding de permissões (Acessibilidade, Overlay, Notificações, Bateria)
 - Contador diário/limites (Free/Paid) e anúncio recompensado integrado

@@ -69,6 +69,27 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
+            android:text="Velocidade (tempo entre toques)"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnInterval"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Velocidade: 0,7 s entre toques" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Se o app não reagir a algum toque, aumente o tempo."
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
             android:text="Ações"
             android:textStyle="bold"
             android:textSize="16sp" />

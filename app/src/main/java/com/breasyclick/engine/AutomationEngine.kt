@@ -1,6 +1,7 @@
 package com.breasyclick.engine
 
 import com.breasyclick.billing.DailyCounter
+import com.breasyclick.data.LogStore
 import com.breasyclick.model.Action
 import com.breasyclick.model.Condition
 import com.breasyclick.model.FailurePolicy
@@ -142,6 +143,11 @@ class AutomationEngine(
     }
 
     private suspend fun runMacro(macro: Macro) {
+        LogStore.i(
+            "Engine",
+            "Iniciando \"${macro.name}\": ${macro.steps.size} ação(ões), " +
+                "intervalo ${macro.intervalMs} ms, repetição ${macro.repeat}"
+        )
         val watcher = scope.launch {
             BridgeRegistry.isConnected.collect { connected ->
                 if (!connected && _state.value is RunState.Running) {
@@ -151,6 +157,19 @@ class AutomationEngine(
             }
         }
         try {
+            val bridge = BridgeRegistry.current
+            if (bridge == null) {
+                _state.value = RunState.Error.ServiceLost(macro.id)
+                return
+            }
+            // Garante que o app alvo está na frente ANTES do primeiro toque e dá
+            // um respiro para os marcadores do painel saírem da frente do toque.
+            if (!waitForForeground(bridge, macro.targetPackage, START_FOREGROUND_TIMEOUT_MS)) {
+                _state.value = RunState.Error.TargetNotForeground(macro.id)
+                return
+            }
+            delay(START_SETTLE_MS)
+
             val iterations = when (val r = macro.repeat) {
                 RepeatPolicy.Once -> 1
                 is RepeatPolicy.N -> r.count.coerceAtLeast(1)
@@ -209,10 +228,14 @@ class AutomationEngine(
         val bridge = BridgeRegistry.current
             ?: return StepOutcome.StopWithError(RunState.Error.ServiceLost(macro.id))
         val timeout = step.timeoutMs ?: defaultTimeout(step)
+        LogStore.d("Engine", "Passo ${idx + 1}/${macro.steps.size}: ${step.action::class.simpleName}")
 
-        _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.WAITING_TARGET_FOREGROUND, iter)
-        if (!waitForForeground(bridge, macro.targetPackage, maxOf(timeout, 15_000L))) {
-            return applyFailure(step, RunState.Error.TargetNotForeground(macro.id))
+        if (bridge.foregroundPackage() != macro.targetPackage) {
+            _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.WAITING_TARGET_FOREGROUND, iter)
+            if (!waitForForeground(bridge, macro.targetPackage, STEP_FOREGROUND_TIMEOUT_MS)) {
+                LogStore.w("Engine", "App alvo não está em primeiro plano (passo ${idx + 1})")
+                return applyFailure(step, RunState.Error.TargetNotForeground(macro.id))
+            }
         }
 
         _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.WAITING_CONDITION, iter)
@@ -234,8 +257,6 @@ class AutomationEngine(
             is Action.Wait -> {
                 _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.EXECUTING_ACTION, iter)
                 delay(action.ms.coerceAtLeast(0L))
-                _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.POST_DELAY, iter)
-                step.postDelayMs?.let { delay(it) }
                 return StepOutcome.Ok
             }
 
@@ -249,7 +270,7 @@ class AutomationEngine(
                 )
                 if (!ok) return applyFailure(step, RunState.Error.Timeout(macro.id, idx))
                 _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.POST_DELAY, iter)
-                step.postDelayMs?.let { delay(it) }
+                pauseBetweenActions(macro)
                 return StepOutcome.Ok
             }
 
@@ -265,7 +286,7 @@ class AutomationEngine(
                     }
                 }
                 _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.POST_DELAY, iter)
-                step.postDelayMs?.let { delay(it) }
+                pauseBetweenActions(macro)
                 return StepOutcome.Ok
             }
 
@@ -282,11 +303,12 @@ class AutomationEngine(
             when (val r = gestures.execute(bridge, step.action)) {
                 is GestureResult.Success -> {
                     _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.POST_DELAY, iter)
-                    step.postDelayMs?.let { delay(it) }
+                    pauseBetweenActions(macro)
                     return StepOutcome.Ok
                 }
                 is GestureResult.Cancelled -> return StepOutcome.Cancelled
                 is GestureResult.Failed -> {
+                    LogStore.w("Engine", "Passo ${idx + 1} falhou: ${r.reason}")
                     lastError = RunState.Error.GestureFailed(macro.id, idx, r.reason)
                     if (attempt < maxAttempts) {
                         val interval = (step.onFailure as? FailurePolicy.Retry)?.intervalMs ?: 500
@@ -309,6 +331,14 @@ class AutomationEngine(
             if (matched) return branch.steps
         }
         return ifElse.elseSteps
+    }
+
+    /**
+     * Respiro entre um toque e o próximo. Usa sempre o intervalo da rotina:
+     * é o único controle de tempo que o usuário vê. Sem ele, apps ignoram cliques.
+     */
+    private suspend fun pauseBetweenActions(macro: Macro) {
+        if (macro.intervalMs > 0) delay(macro.intervalMs)
     }
 
     private fun applyFailure(step: Step, error: RunState.Error): StepOutcome = when (val f = step.onFailure) {
@@ -356,6 +386,15 @@ class AutomationEngine(
         const val POLL_INTERVAL_MS = 400L
         const val FIRE_COOLDOWN_MS = 1500L
         const val FOREGROUND_WAKE_TIMEOUT_MS = 2000L
+
+        /** Tempo para o usuário abrir o app alvo antes de começar a rotina. */
+        const val START_FOREGROUND_TIMEOUT_MS = 15_000L
+
+        /** Respiro após iniciar, para os marcadores saírem da frente dos toques. */
+        const val START_SETTLE_MS = 350L
+
+        /** Checagem curta por passo; se o app alvo já está na frente, não espera. */
+        const val STEP_FOREGROUND_TIMEOUT_MS = 3_000L
     }
 }
 

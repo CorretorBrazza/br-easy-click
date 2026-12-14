@@ -179,6 +179,13 @@
             android:text="@string/overlay_start" />
 
         <Button
+            android:id="@+id/btnShowLogs"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Ver diagnóstico (últimos toques)" />
+
+        <Button
             android:id="@+id/btnClearLogs"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -41,6 +42,9 @@ import com.breasyclick.service.AutomationAccessibilityService
 import com.breasyclick.util.Apps
 import com.breasyclick.util.StepDescriber
 import com.breasyclick.util.applySystemBarInsets
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
@@ -169,6 +173,8 @@ class MainActivity : AppCompatActivity() {
             requestNotificationsIfNeeded()
             OverlayService.start(this)
         }
+
+        findViewById<Button>(R.id.btnShowLogs).setOnClickListener { showDiagnostics() }
 
         findViewById<Button>(R.id.btnClearLogs).setOnClickListener {
             LogStore.clear()
@@ -363,9 +369,11 @@ class MainActivity : AppCompatActivity() {
                 val trigger = macro.startTrigger
                 val message = when (trigger) {
                     is Trigger.OnTextAppear -> "Aguardando o texto \"${trigger.query.value}\" aparecer..."
-                    Trigger.Manual -> "Rotina iniciada!"
+                    Trigger.Manual -> "Rotina iniciada! Abrindo o app da rotina..."
                 }
                 BigDialogs.toast(this, message)
+                if (trigger == Trigger.Manual) launchTarget(macro)
+                moveTaskToBack(true)
             }
             is StartResult.LimitReached -> {
                 if (result.canWatchReward) {
@@ -380,6 +388,16 @@ class MainActivity : AppCompatActivity() {
                 BigDialogs.toast(this, "Não foi possível iniciar: ${result.reason}")
         }
         refreshStatus()
+    }
+
+    /**
+     * Abre o app da rotina. Sem isso o usuário teria que procurar o app em
+     * poucos segundos antes da automação desistir.
+     */
+    private fun launchTarget(macro: Macro): Boolean {
+        val intent = packageManager.getLaunchIntentForPackage(macro.targetPackage) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        return runCatching { startActivity(intent) }.isSuccess
     }
 
     private fun offerReward(macro: Macro) {
@@ -467,6 +485,40 @@ class MainActivity : AppCompatActivity() {
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
         if (!granted) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    /**
+     * Mostra os últimos gestos disparados (coordenada e resultado). Serve para
+     * descobrir se o toque foi enviado e para onde, quando um app não reage.
+     */
+    private fun showDiagnostics() {
+        val entries = LogStore.entries().takeLast(150)
+        val formatter = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+        val text = if (entries.isEmpty()) {
+            "Nenhum registro ainda. Execute uma rotina e volte aqui."
+        } else {
+            entries.joinToString("\n") { entry ->
+                "${formatter.format(Date(entry.ts))} [${entry.level}] ${entry.tag}: ${entry.msg}"
+            }
+        }
+        val body = TextView(this).apply {
+            this.text = text
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(24, 16, 24, 16)
+        }
+        val scroll = ScrollView(this).apply { addView(body) }
+        AlertDialog.Builder(this)
+            .setTitle("Diagnóstico — últimos toques")
+            .setView(scroll)
+            .setPositiveButton("OK", null)
+            .setNeutralButton("Copiar") { _, _ ->
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico", text))
+                Toast.makeText(this, "Diagnóstico copiado.", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 
     private fun showAboutDialog() {

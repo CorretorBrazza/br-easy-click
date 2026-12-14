@@ -20,6 +20,7 @@ data class DraftSnapshot(
     val targetPackage: String = "",
     val startTrigger: Trigger = Trigger.Manual,
     val repeat: RepeatPolicy = RepeatPolicy.Once,
+    val intervalMs: Long = Macro.DEFAULT_INTERVAL_MS,
     val steps: List<Step> = emptyList(),
     val isNew: Boolean = true
 ) {
@@ -29,6 +30,7 @@ data class DraftSnapshot(
         targetPackage = targetPackage,
         startTrigger = startTrigger,
         repeat = repeat,
+        intervalMs = intervalMs,
         steps = steps,
         isNew = isNew
     )
@@ -44,6 +46,7 @@ data class Draft(
     val targetPackage: String = "",
     val startTrigger: Trigger = Trigger.Manual,
     val repeat: RepeatPolicy = RepeatPolicy.Once,
+    val intervalMs: Long = Macro.DEFAULT_INTERVAL_MS,
     val steps: List<Step> = emptyList(),
     val isNew: Boolean = true,
     /** Passo que aguarda o usuário arrastar um marcador na tela. */
@@ -55,6 +58,7 @@ data class Draft(
         targetPackage = targetPackage,
         startTrigger = startTrigger,
         repeat = repeat,
+        intervalMs = intervalMs,
         steps = steps,
         isNew = isNew
     )
@@ -70,6 +74,7 @@ data class Draft(
             targetPackage = pkg,
             startTrigger = startTrigger,
             repeat = repeat,
+            intervalMs = intervalMs,
             steps = steps
         )
     }
@@ -109,6 +114,7 @@ class DraftStore(
                 targetPackage = macro.targetPackage,
                 startTrigger = macro.startTrigger,
                 repeat = macro.repeat,
+                intervalMs = macro.intervalMs,
                 steps = macro.steps,
                 isNew = false
             )
@@ -143,6 +149,11 @@ class DraftStore(
     fun setTrigger(trigger: Trigger) = mutate { it.copy(startTrigger = trigger) }
 
     fun setRepeat(repeat: RepeatPolicy) = mutate { it.copy(repeat = repeat) }
+
+    /** Intervalo entre ações da rotina inteira, em milissegundos. */
+    fun setInterval(ms: Long) = mutate {
+        it.copy(intervalMs = ms.coerceIn(Macro.MIN_INTERVAL_MS, Macro.MAX_INTERVAL_MS))
+    }
 
     /** Marca qual passo deve receber o próximo ponto arrastado na tela. */
     fun requestPoint(stepId: String?) = mutate { it.copy(pendingCaptureStepId = stepId) }
@@ -206,6 +217,7 @@ class DraftStore(
             targetPackage = current.targetPackage,
             startTrigger = current.startTrigger,
             repeat = current.repeat,
+            intervalMs = current.intervalMs,
             steps = current.steps
         )
         val result = repository.save(macro)

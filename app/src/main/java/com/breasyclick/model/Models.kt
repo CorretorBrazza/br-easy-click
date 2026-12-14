@@ -13,8 +13,20 @@ data class Macro(
     val startTrigger: Trigger = Trigger.Manual,
     val steps: List<Step> = emptyList(),
     val repeat: RepeatPolicy = RepeatPolicy.Once,
+    /**
+     * Pausa entre uma ação e a próxima, em milissegundos. Vale para a rotina
+     * inteira e é o único controle de velocidade da interface.
+     */
+    val intervalMs: Long = DEFAULT_INTERVAL_MS,
     val stopOnError: Boolean = true
-)
+) {
+    companion object {
+        /** 700 ms é o suficiente para a maioria dos apps processar o toque anterior. */
+        const val DEFAULT_INTERVAL_MS = 700L
+        const val MIN_INTERVAL_MS = 100L
+        const val MAX_INTERVAL_MS = 60_000L
+    }
+}
 
 @Serializable
 sealed class Trigger {

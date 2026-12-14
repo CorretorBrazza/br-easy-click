@@ -30,6 +30,7 @@ import com.breasyclick.model.Action
 import com.breasyclick.model.Branch
 import com.breasyclick.model.Condition
 import com.breasyclick.model.GlobalKind
+import com.breasyclick.model.Macro
 import com.breasyclick.model.Step
 import com.breasyclick.model.Trigger
 import com.breasyclick.overlay.OverlayService
@@ -44,6 +45,7 @@ class MacroEditorActivity : AppCompatActivity() {
     private lateinit var packageInput: EditText
     private lateinit var triggerSpinner: Spinner
     private lateinit var triggerTextInput: EditText
+    private lateinit var intervalButton: Button
     private lateinit var stepsContainer: LinearLayout
     private lateinit var statusText: TextView
 
@@ -63,6 +65,7 @@ class MacroEditorActivity : AppCompatActivity() {
         packageInput = findViewById(R.id.inputTargetPackage)
         triggerSpinner = findViewById(R.id.spinnerTrigger)
         triggerTextInput = findViewById(R.id.inputTriggerText)
+        intervalButton = findViewById(R.id.btnInterval)
         stepsContainer = findViewById(R.id.stepsContainer)
         statusText = findViewById(R.id.textEditorStatus)
 
@@ -71,6 +74,8 @@ class MacroEditorActivity : AppCompatActivity() {
             android.R.layout.simple_spinner_dropdown_item,
             arrayOf("Quando eu apertar ▶", "Quando aparecer um texto")
         )
+        intervalButton.setOnClickListener { showIntervalDialog() }
+
         triggerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 triggerTextInput.visibility = if (position == 1) View.VISIBLE else View.GONE
@@ -145,6 +150,7 @@ class MacroEditorActivity : AppCompatActivity() {
             packageInput.setText(draft.targetPackage)
             packageInput.setSelection(packageInput.text.length)
         }
+        intervalButton.text = "Velocidade: ${intervalLabel(draft.intervalMs)} entre toques"
         val wantedPosition = if (draft.startTrigger is Trigger.OnTextAppear) 1 else 0
         if (triggerSpinner.selectedItemPosition != wantedPosition) {
             triggerSpinner.setSelection(wantedPosition)
@@ -158,11 +164,32 @@ class MacroEditorActivity : AppCompatActivity() {
 
         renderSteps(draft.steps)
         statusText.text = when {
-            draft.pendingCaptureStepId != null -> "Modo captura: arraste o marcador e solte."
             draft.steps.isEmpty() -> "Nenhuma ação ainda."
-            else -> "${draft.steps.size} ação(ões) na rotina."
+            else -> "${draft.steps.size} ação(ões) • ${intervalLabel(draft.intervalMs)} entre toques."
         }
     }
+
+    /** Lista simples de velocidades, como nos autoclickers. */
+    private fun showIntervalDialog() {
+        val current = draftStore.draft()?.intervalMs ?: Macro.DEFAULT_INTERVAL_MS
+        val choices = INTERVAL_VALUES.toList().zip(INTERVAL_LABELS.toList()) { ms, label ->
+            BigDialogs.Choice(
+                title = if (ms == nearestInterval(current)) "✓ $label" else label,
+                subtitle = if (ms == 700L) "Bom para a maioria dos apps" else null
+            ) {
+                draftStore.setInterval(ms)
+                BigDialogs.toast(this, "Velocidade: ${intervalLabel(ms)} entre toques")
+            }
+        }
+        BigDialogs.choices(this, "Tempo entre toques", choices).show()
+    }
+
+    private fun nearestInterval(ms: Long): Long =
+        INTERVAL_VALUES.minByOrNull { kotlin.math.abs(it - ms) } ?: Macro.DEFAULT_INTERVAL_MS
+
+    private fun intervalLabel(ms: Long): String =
+        if (ms % 1000L == 0L) "${ms / 1000} s"
+        else String.format(java.util.Locale("pt", "BR"), "%.1f s", ms / 1000.0)
 
     override fun onDestroy() {
         val draft = draftStore.draft()
@@ -225,20 +252,35 @@ class MacroEditorActivity : AppCompatActivity() {
     }
 
     private fun addTapPointStep() {
-        val count = draftStore.draft()?.steps?.size ?: 0
-        val step = Step(
-            name = "Toque ${count + 1}",
-            action = Action.TapPoint(xPct = 0.5f, yPct = 0.5f)
-        )
-        draftStore.add(step)
-        BigDialogs.confirm(
-            this,
-            "Marcar o ponto agora?",
-            "O painel flutuante vai abrir. Arraste o marcador até o lugar do toque e solte.",
-            "Marcar agora"
-        ) {
-            captureForStep(step.id)
-        }.show()
+        if (!Settings.canDrawOverlays(this)) {
+            BigDialogs.toast(this, "Conceda a permissão de sobreposição.")
+            startActivity(Intent(this, PermissionOnboardingActivity::class.java))
+            return
+        }
+        // Estilo autoclicker: abre o app alvo e cada toque vira um ponto.
+        startCaptureOnTarget(null)
+    }
+
+    /**
+     * Abre o app da rotina (se já escolhido) e liga a camada de captura por
+     * toque. Sem abrir o app antes, a camada cobriria o launcher e o usuário
+     * teria que usar "Navegar" para chegar no app.
+     */
+    private fun startCaptureOnTarget(stepId: String?) {
+        val pkg = draftStore.draft()?.targetPackage.orEmpty()
+        val launch = if (pkg.isNotBlank()) {
+            packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            null
+        }
+        OverlayService.startTapCapture(this, stepId)
+        if (launch != null) {
+            startActivity(launch)
+        } else {
+            moveTaskToBack(true)
+        }
     }
 
     private fun promptTapNode() {
@@ -617,11 +659,8 @@ class MacroEditorActivity : AppCompatActivity() {
             startActivity(Intent(this, PermissionOnboardingActivity::class.java))
             return
         }
-        draftStore.requestPoint(stepId)
-        statusText.text = "Modo captura: arraste o marcador e solte."
-        OverlayService.startCapture(this)
-        // Leva o usuário para fora do app para posicionar o marcador no app alvo.
-        moveTaskToBack(true)
+        statusText.text = "Toque no novo local do ponto na tela."
+        startCaptureOnTarget(stepId)
     }
 
     private fun openOverlayPanel() {
@@ -631,7 +670,7 @@ class MacroEditorActivity : AppCompatActivity() {
             return
         }
         draftStore.clearPendingCapture()
-        OverlayService.startCapture(this)
+        OverlayService.start(this)
         Toast.makeText(this, "Painel aberto com a rotina em edição.", Toast.LENGTH_SHORT).show()
         // O painel flutuante serve para trabalhar no app alvo; minimiza o editor.
         moveTaskToBack(true)
@@ -674,5 +713,17 @@ class MacroEditorActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_MACRO_ID = "macro_id"
         const val EXTRA_TARGET_PACKAGE = "target_package"
+
+        private val INTERVAL_VALUES = longArrayOf(300L, 500L, 700L, 1000L, 1500L, 2000L, 3000L, 5000L)
+        private val INTERVAL_LABELS = arrayOf(
+            "0,3 s (muito rápido)",
+            "0,5 s",
+            "0,7 s (recomendado)",
+            "1 s",
+            "1,5 s",
+            "2 s",
+            "3 s",
+            "5 s (lento)"
+        )
     }
 }

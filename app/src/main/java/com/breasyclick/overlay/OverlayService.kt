@@ -18,7 +18,9 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -48,9 +50,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import java.util.Locale
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class OverlayService : Service() {
 
@@ -70,6 +74,17 @@ class OverlayService : Service() {
     private var markersVisible: Boolean = true
     private var draggingStepId: String? = null
     private var syncingMarkers: Boolean = false
+    private var running: Boolean = false
+    private var capturing: Boolean = false
+
+    /** Camada transparente de "toque para marcar" (estilo autoclicker). */
+    private var captureView: View? = null
+    private var captureBar: View? = null
+    private var captureHint: TextView? = null
+    private var captureNavigateButton: Button? = null
+    private var captureTargetStepId: String? = null
+    private var captureNavigating: Boolean = false
+    private val captureAddedStepIds = mutableListOf<String>()
 
     private val container get() = (application as App).container
 
@@ -78,6 +93,7 @@ class OverlayService : Service() {
         val view: TextView,
         var xPx: Int,
         var yPx: Int,
+        var aligned: Boolean = false,
         val isSwipeEnd: Boolean = false,
         var pairEnd: Marker? = null,
         var pairStart: Marker? = null
@@ -113,16 +129,8 @@ class OverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopEverything()
-            ACTION_CAPTURE_POINT -> {
-                val pending = container.draftStore.draft()?.pendingCaptureStepId
-                toast(
-                    if (pending != null) {
-                        "Modo captura: arraste o marcador escolhido e solte."
-                    } else {
-                        "Painel pronto para editar a rotina atual."
-                    }
-                )
-            }
+            ACTION_TAP_CAPTURE -> startTapCaptureMode(intent.getStringExtra(EXTRA_STEP_ID))
+            ACTION_CAPTURE_POINT -> startTapCaptureMode(null)
         }
         return START_STICKY
     }
@@ -131,6 +139,10 @@ class OverlayService : Service() {
         stateJob?.cancel()
         draftJob?.cancel()
         serviceScope.cancel()
+        captureView?.let { runCatching { wm.removeView(it) } }
+        captureView = null
+        captureBar?.let { runCatching { wm.removeView(it) } }
+        captureBar = null
         removeAllMarkers()
         panelView?.let { runCatching { wm.removeView(it) } }
         panelView = null
@@ -166,7 +178,7 @@ class OverlayService : Service() {
         addPoint.setOnTouchListener(TapOrDragTouchListener(
             target = view,
             params = params,
-            onTap = { addTapStep() }
+            onTap = { startTapCaptureMode(null) }
         ))
         addSwipe.setOnTouchListener(TapOrDragTouchListener(
             target = view,
@@ -201,7 +213,9 @@ class OverlayService : Service() {
 
         panelView = view
         playStopButton = playStop
-        panelTitle = view.findViewById(R.id.txtPanelTitle)
+        panelTitle = view.findViewById(R.id.txtPanelTitle).apply {
+            setOnClickListener { showSpeedDialog() }
+        }
         wm.addView(view, params)
 
         updatePanelTitle()
@@ -222,11 +236,43 @@ class OverlayService : Service() {
     private fun updatePanelTitle() {
         val title = panelTitle ?: return
         val draft = container.draftStore.draft()
+        val speed = formatInterval(draft?.intervalMs ?: com.breasyclick.model.Macro.DEFAULT_INTERVAL_MS)
         title.text = when {
-            draft == null -> "Rotina: toque + para montar"
-            draft.name.isBlank() -> "${draft.steps.size} ação(ões)"
-            else -> "${draft.name} • ${draft.steps.size} ação(ões)"
+            draft == null -> "Toque em + • $speed"
+            draft.name.isBlank() -> "${draft.steps.size} ação(ões) • $speed"
+            else -> "${draft.name} • ${draft.steps.size} • $speed"
         }
+    }
+
+    private fun formatInterval(ms: Long): String =
+        if (ms % 1000L == 0L) {
+            "${ms / 1000} s"
+        } else {
+            String.format(Locale("pt", "BR"), "%.1f s", ms / 1000.0)
+        }
+
+    /** Toque no título do painel para escolher a velocidade (tempo entre toques). */
+    private fun showSpeedDialog() {
+        val draft = container.draftStore.draft() ?: run {
+            toast("Adicione um ponto primeiro.")
+            return
+        }
+        val presets = listOf(300L, 500L, 700L, 1000L, 1500L, 2000L, 3000L, 5000L)
+        val labels = presets.map { ms ->
+            val mark = if (draft.intervalMs == ms) "✓ " else ""
+            "$mark${formatInterval(ms)} entre toques"
+        }.toTypedArray()
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Velocidade da rotina")
+            .setItems(labels) { _, which ->
+                container.draftStore.setInterval(presets[which])
+                updatePanelTitle()
+                toast("Intervalo: ${formatInterval(presets[which])}")
+            }
+            .setNegativeButton("Cancelar", null)
+            .create()
+        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        dialog.show()
     }
 
     private fun ensureDraft(): Draft {
@@ -247,18 +293,242 @@ class OverlayService : Service() {
 
     // ------------------------------------------------------------------ ações
 
-    private fun addTapStep() {
+    // ------------------------------------------------- captura por toque (autoclicker)
+
+    /**
+     * Abre uma camada transparente: cada toque vira um ponto exatamente onde o
+     * dedo encostou — sem arrastar marcador. Se [stepId] for informado, apenas
+     * reposiciona aquele passo e fecha.
+     *
+     * A barra de comandos é uma janela separada: "Navegar" libera os toques
+     * para você trocar de tela no app alvo e depois voltar a marcar.
+     */
+    private fun startTapCaptureMode(stepId: String?) {
+        if (captureView != null || captureBar != null) return
+        if (!Settings.canDrawOverlays(this)) {
+            toast("Conceda a permissão de sobreposição.")
+            return
+        }
+        captureTargetStepId = stepId
+        captureAddedStepIds.clear()
+        captureNavigating = false
+        capturing = true
+        applyMarkersVisibility()
+
+        addCaptureTouchLayer()
+        addCaptureBar()
+    }
+
+    /** Camada transparente de tela cheia que transforma cada toque em um ponto. */
+    private fun addCaptureTouchLayer() {
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(0x14000000)
+            isClickable = true
+        }
+        var downX = 0f
+        var downY = 0f
+        root.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (abs(event.rawX - downX) < dp(16) && abs(event.rawY - downY) < dp(16)) {
+                        onCaptureTap(event.rawX, event.rawY)
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+        val params = overlayParams(
+            width = WindowManager.LayoutParams.MATCH_PARENT,
+            height = WindowManager.LayoutParams.MATCH_PARENT
+        ).apply {
+            flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+        }
+        captureView = root
+        wm.addView(root, params)
+    }
+
+    private fun addCaptureBar() {
+        val hint = TextView(this).apply {
+            text = captureHintText()
+            setTextColor(0xFFFFFFFF.toInt())
+            textSize = 14f
+        }
+        captureHint = hint
+
+        val navigateBtn = Button(this).apply {
+            text = if (captureNavigating) "Continuar" else "Navegar"
+            isAllCaps = false
+            textSize = 13f
+            setOnClickListener { toggleCaptureNavigation() }
+        }
+        captureNavigateButton = navigateBtn
+
+        val cancelBtn = Button(this).apply {
+            text = "Cancelar"
+            isAllCaps = false
+            textSize = 13f
+            setOnClickListener { cancelTapCaptureMode() }
+        }
+        val doneBtn = Button(this).apply {
+            text = "Concluir"
+            isAllCaps = false
+            textSize = 13f
+            setOnClickListener { finishTapCaptureMode() }
+        }
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xEE111111.toInt())
+            // Espaço extra no topo para a barra não ficar embaixo do status bar/cutout.
+            setPadding(dp(10), dp(40), dp(10), dp(8))
+            isClickable = true
+        }
+        bar.addView(hint, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(navigateBtn)
+        bar.addView(cancelBtn)
+        bar.addView(doneBtn)
+
+        val params = overlayParams(
+            width = WindowManager.LayoutParams.MATCH_PARENT,
+            height = WindowManager.LayoutParams.WRAP_CONTENT
+        ).apply {
+            flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+        }
+        captureBar = bar
+        wm.addView(bar, params)
+    }
+
+    private fun captureHintText(): String = when {
+        captureTargetStepId != null -> "Toque no novo local do ponto"
+        captureNavigating -> "Toques liberados: navegue no app e toque em Continuar"
+        captureAddedStepIds.isEmpty() -> "Toque na tela para marcar cada clique"
+        else -> "${captureAddedStepIds.size} ponto(s) marcado(s)"
+    }
+
+    /**
+     * Libera/retoma os toques. Ao liberar, a camada de captura sai da frente
+     * (a barra continua visível para voltar). Ao retomar, a camada volta e os
+     * pontos já marcados são redesenhados.
+     */
+    private fun toggleCaptureNavigation() {
+        captureNavigating = !captureNavigating
+        captureView?.let { runCatching { wm.removeView(it) } }
+        captureView = null
+
+        if (captureNavigating) {
+            captureHint?.text = captureHintText()
+            captureNavigateButton?.text = "Continuar"
+            return
+        }
+
+        captureBar?.let { bar ->
+            runCatching { wm.removeView(bar) }
+            addCaptureTouchLayer()
+            wm.addView(bar, bar.layoutParams)
+        } ?: addCaptureTouchLayer()
+
+        captureAddedStepIds.forEachIndexed { index, id ->
+            val step = container.draftStore.draft()?.steps?.firstOrNull { it.id == id }
+            val tap = step?.action as? Action.TapPoint ?: return@forEachIndexed
+            addCaptureDot(tap.xPct * screenWidth(), tap.yPct * screenHeight(), index + 1)
+        }
+        captureHint?.text = captureHintText()
+        captureNavigateButton?.text = "Navegar"
+    }
+
+    private fun onCaptureTap(rawX: Float, rawY: Float) {
+        val w = screenWidth().coerceAtLeast(1)
+        val h = screenHeight().coerceAtLeast(1)
+        val xPct = (rawX / w).coerceIn(0f, 1f)
+        val yPct = (rawY / h).coerceIn(0f, 1f)
+
+        val target = captureTargetStepId
+        if (target != null) {
+            container.draftStore.updateTap(target, xPct, yPct)
+            finishTapCaptureMode()
+            return
+        }
+
         val draft = ensureDraft()
-        val taps = draft.steps.count { it.action is Action.TapPoint }
-        val offset = (taps % 8) * 0.04f
-        val y = (0.5f - offset).coerceIn(0.12f, 0.88f)
-        container.draftStore.add(
-            Step(
-                name = "Toque ${draft.steps.size + 1}",
-                action = Action.TapPoint(xPct = 0.5f, yPct = y)
-            )
+        val next = draft.steps.count { it.action is Action.TapPoint } + 1
+        val step = Step(
+            name = "Toque $next",
+            action = Action.TapPoint(xPct = xPct, yPct = yPct)
         )
-        toast("Ponto adicionado. Arraste o marcador para ajustar.")
+        container.draftStore.add(step)
+        captureAddedStepIds.add(step.id)
+        addCaptureDot(rawX, rawY, next)
+        captureHint?.text = captureHintText()
+    }
+
+    private fun addCaptureDot(rawX: Float, rawY: Float, number: Int) {
+        val root = captureView as? FrameLayout ?: return
+        val size = dp(36)
+        val dot = TextView(this).apply {
+            text = number.toString()
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundResource(R.drawable.bg_marker)
+        }
+        val loc = IntArray(2)
+        root.getLocationOnScreen(loc)
+        val lp = FrameLayout.LayoutParams(size, size).apply {
+            leftMargin = (rawX - loc[0] - size / 2f).roundToInt()
+            topMargin = (rawY - loc[1] - size / 2f).roundToInt()
+        }
+        root.addView(dot, lp)
+    }
+
+    private fun finishTapCaptureMode() {
+        val count = captureAddedStepIds.size
+        val repositioned = captureTargetStepId != null
+        removeCaptureViews()
+        toast(
+            when {
+                repositioned -> "Ponto atualizado."
+                count > 0 -> "$count ponto(s) adicionado(s). Volte ao BR Easy Click para salvar."
+                else -> "Nenhum ponto marcado."
+            }
+        )
+        captureAddedStepIds.clear()
+        syncMarkers()
+        updatePanelTitle()
+    }
+
+    private fun cancelTapCaptureMode() {
+        val added = captureAddedStepIds.toList()
+        removeCaptureViews()
+        captureAddedStepIds.clear()
+        added.forEach { container.draftStore.remove(it) }
+        syncMarkers()
+        toast("Captura cancelada")
+    }
+
+    private fun removeCaptureViews() {
+        captureView?.let { runCatching { wm.removeView(it) } }
+        captureView = null
+        captureBar?.let { runCatching { wm.removeView(it) } }
+        captureBar = null
+        captureHint = null
+        captureNavigateButton = null
+        captureTargetStepId = null
+        captureNavigating = false
+        capturing = false
+        applyMarkersVisibility()
     }
 
     private fun addSwipeStep() {
@@ -404,8 +674,7 @@ class OverlayService : Service() {
                 }
             }
 
-            val visibility = if (markersVisible) View.VISIBLE else View.GONE
-            markers.forEach { it.view.visibility = visibility }
+            applyMarkersVisibility()
         } finally {
             syncingMarkers = false
         }
@@ -429,8 +698,10 @@ class OverlayService : Service() {
     ): Marker {
         val sizePx = dp(44)
         val view = createMarkerView(label)
-        val x = (xPct * screenWidth() - sizePx / 2f).toInt().coerceAtLeast(0)
-        val y = (yPct * screenHeight() - sizePx / 2f).toInt().coerceAtLeast(0)
+        val centerX = xPct * screenWidth()
+        val centerY = yPct * screenHeight()
+        val x = (centerX - sizePx / 2f).roundToInt()
+        val y = (centerY - sizePx / 2f).roundToInt()
         val params = overlayParams(sizePx, sizePx).apply {
             gravity = Gravity.TOP or Gravity.START
             this.x = x
@@ -444,22 +715,56 @@ class OverlayService : Service() {
             isSwipeEnd = isSwipeEnd
         )
         view.setOnTouchListener(MarkerTouchListener(marker, params))
-        view.visibility = if (markersVisible) View.VISIBLE else View.GONE
+        view.visibility = if (markersVisible && !running && !capturing) View.VISIBLE else View.GONE
         wm.addView(view, params)
+        alignMarkerToScreen(marker, params, centerX, centerY, sizePx)
         return marker
+    }
+
+    /**
+     * O sistema pode deslocar a janela do overlay por causa das barras/cutout.
+     * Medimos onde o marcador realmente apareceu e corrigimos para o centro
+     * ficar exatamente sobre a coordenada de tela desejada.
+     */
+    private fun alignMarkerToScreen(
+        marker: Marker,
+        params: WindowManager.LayoutParams,
+        centerX: Float,
+        centerY: Float,
+        sizePx: Int
+    ) {
+        marker.view.post {
+            if (marker.aligned) return@post
+            val loc = IntArray(2)
+            marker.view.getLocationOnScreen(loc)
+            val dx = (centerX - (loc[0] + sizePx / 2f)).roundToInt()
+            val dy = (centerY - (loc[1] + sizePx / 2f)).roundToInt()
+            if (dx != 0 || dy != 0) {
+                params.x += dx
+                params.y += dy
+                marker.xPx = params.x
+                marker.yPx = params.y
+                runCatching { wm.updateViewLayout(marker.view, params) }
+            }
+            marker.aligned = true
+        }
     }
 
     private fun moveMarker(marker: Marker, xPct: Float, yPct: Float) {
         val params = marker.view.layoutParams as? WindowManager.LayoutParams ?: return
         val sizePx = dp(44)
-        val x = (xPct * screenWidth() - sizePx / 2f).toInt().coerceAtLeast(0)
-        val y = (yPct * screenHeight() - sizePx / 2f).toInt().coerceAtLeast(0)
+        val centerX = xPct * screenWidth()
+        val centerY = yPct * screenHeight()
+        val x = (centerX - sizePx / 2f).roundToInt()
+        val y = (centerY - sizePx / 2f).roundToInt()
         if (params.x == x && params.y == y) return
         params.x = x
         params.y = y
         marker.xPx = x
         marker.yPx = y
         runCatching { wm.updateViewLayout(marker.view, params) }
+        marker.aligned = false
+        alignMarkerToScreen(marker, params, centerX, centerY, sizePx)
     }
 
     private fun removeMarkers(list: List<Marker>) {
@@ -499,10 +804,11 @@ class OverlayService : Service() {
             ?: resources.displayMetrics.heightPixels.coerceAtLeast(1)
 
     private fun showMarkerOptionsDialog(marker: Marker) {
-        val step = container.draftStore.draft()?.steps?.firstOrNull { it.id == marker.stepId } ?: return
+        val draft = container.draftStore.draft() ?: return
+        val step = draft.steps.firstOrNull { it.id == marker.stepId } ?: return
         val action = step.action
         val isSwipe = action is Action.Swipe
-        val currentDelay = step.postDelayMs ?: 400L
+        val currentDelay = draft.intervalMs
         val currentDuration = when (action) {
             is Action.TapPoint -> action.pressMs
             is Action.Swipe -> action.durationMs.coerceAtLeast(300L)
@@ -513,12 +819,32 @@ class OverlayService : Service() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), dp(8))
         }
+        val note = TextView(this).apply {
+            text = "Intervalo entre toques (vale para a rotina toda). " +
+                "Abaixo de 300 ms alguns apps ignoram o toque."
+            setTextColor(0xFFDDDDDD.toInt())
+            textSize = 13f
+        }
         val delayInput = EditText(this).apply {
-            hint = "Atraso após passo (ms)"
+            hint = "Tempo entre toques (ms)"
             setText(currentDelay.toString())
             setTextColor(0xFFFFFFFF.toInt())
             setHintTextColor(0xFFAAAAAA.toInt())
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val presets = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        listOf(300L to "0,3s", 500L to "0,5s", 1000L to "1s", 2000L to "2s").forEach { (ms, label) ->
+            presets.addView(
+                Button(this).apply {
+                    text = label
+                    isAllCaps = false
+                    textSize = 13f
+                    setOnClickListener { delayInput.setText(ms.toString()) }
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
         }
         val durInput = EditText(this).apply {
             hint = if (isSwipe) "Duração do deslize (ms)" else "Duração do toque (ms)"
@@ -527,18 +853,21 @@ class OverlayService : Service() {
             setHintTextColor(0xFFAAAAAA.toInt())
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
+        layout.addView(note)
         layout.addView(delayInput)
+        layout.addView(presets)
         layout.addView(durInput)
 
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Ponto ${marker.view.text}")
             .setView(layout)
             .setPositiveButton("Salvar") { _, _ ->
-                val delay = delayInput.text.toString().toLongOrNull()?.coerceAtLeast(0L) ?: currentDelay
+                val delay = delayInput.text.toString().toLongOrNull() ?: currentDelay
                 val duration = durInput.text.toString().toLongOrNull()?.coerceAtLeast(50L) ?: currentDuration
+                container.draftStore.setInterval(delay)
                 container.draftStore.update(step.id) { s ->
                     s.copy(
-                        postDelayMs = delay,
+                        postDelayMs = null,
                         action = when (val a = s.action) {
                             is Action.TapPoint -> a.copy(pressMs = duration)
                             is Action.Swipe -> a.copy(durationMs = duration.coerceAtLeast(300L))
@@ -546,13 +875,8 @@ class OverlayService : Service() {
                         }
                     )
                 }
+                updatePanelTitle()
                 toast("Tempo atualizado")
-            }
-            .setNeutralButton("Aplicar a todos") { _, _ ->
-                val delay = delayInput.text.toString().toLongOrNull()?.coerceAtLeast(0L) ?: currentDelay
-                val duration = durInput.text.toString().toLongOrNull()?.coerceAtLeast(50L) ?: currentDuration
-                container.draftStore.applyTimingToAll(delay, duration)
-                toast("Tempo aplicado a todos os pontos")
             }
             .setNegativeButton("Remover") { _, _ ->
                 container.draftStore.remove(step.id)
@@ -724,7 +1048,8 @@ class OverlayService : Service() {
         stateJob = serviceScope.launch {
             engine.state.collect { state ->
                 updatePlayIcon(state)
-                setMarkersTouchable(state !is RunState.Running)
+                running = state is RunState.Running
+                applyMarkersVisibility()
                 when (state) {
                     is RunState.Running -> {
                         acquireWakeLock()
@@ -774,10 +1099,16 @@ class OverlayService : Service() {
         }
     }
 
-    private fun setMarkersTouchable(touchable: Boolean) {
+    /**
+     * Esconde os marcadores enquanto a rotina roda: eles ficam exatamente sobre
+     * os pontos de clique e, se continuarem tocáveis, "engolem" o toque injetado.
+     */
+    private fun applyMarkersVisibility() {
+        val visible = markersVisible && !running && !capturing
         markers.forEach { marker ->
+            marker.view.visibility = if (visible) View.VISIBLE else View.GONE
             val lp = marker.view.layoutParams as? WindowManager.LayoutParams ?: return@forEach
-            val newFlags = if (touchable) {
+            val newFlags = if (visible) {
                 lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             } else {
                 lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -909,9 +1240,11 @@ class OverlayService : Service() {
                 }
                 MotionEvent.ACTION_UP -> {
                     val moved = abs(event.rawX - touchRawX) > 12f || abs(event.rawY - touchRawY) > 12f
-                    val sizePx = dp(44)
-                    val centerX = params.x + sizePx / 2f
-                    val centerY = params.y + sizePx / 2f
+                    // getLocationOnScreen é a posição real, já considerando barras/cutout.
+                    val loc = IntArray(2)
+                    v.getLocationOnScreen(loc)
+                    val centerX = loc[0] + v.width / 2f
+                    val centerY = loc[1] + v.height / 2f
                     val xPct = (centerX / screenWidth()).coerceIn(0f, 1f)
                     val yPct = (centerY / screenHeight()).coerceIn(0f, 1f)
                     Timber.i("Marker pos=(%d,%d) pct=(%.3f, %.3f)", centerX.toInt(), centerY.toInt(), xPct, yPct)
@@ -998,22 +1331,34 @@ class OverlayService : Service() {
         const val NOTIF_ID = 1001
         const val ACTION_STOP = "com.breasyclick.action.STOP_OVERLAY"
         const val ACTION_CAPTURE_POINT = "com.breasyclick.action.CAPTURE_POINT"
+        const val ACTION_TAP_CAPTURE = "com.breasyclick.action.TAP_CAPTURE"
+        const val EXTRA_STEP_ID = "extra_step_id"
 
         fun start(context: Context) {
-            val intent = Intent(context, OverlayService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            startWith(context, null)
+        }
+
+        /**
+         * Abre o modo "toque para marcar": cada toque na tela vira um ponto.
+         * Com [stepId], reposiciona apenas aquele passo.
+         */
+        fun startTapCapture(context: Context, stepId: String? = null) {
+            val extra = Intent(context, OverlayService::class.java)
+                .setAction(ACTION_TAP_CAPTURE)
+                .putExtra(EXTRA_STEP_ID, stepId)
+            startWith(context, extra)
         }
 
         fun startCapture(context: Context) {
-            val intent = Intent(context, OverlayService::class.java).setAction(ACTION_CAPTURE_POINT)
+            startWith(context, Intent(context, OverlayService::class.java).setAction(ACTION_CAPTURE_POINT))
+        }
+
+        private fun startWith(context: Context, intent: Intent?) {
+            val target = intent ?: Intent(context, OverlayService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
+                context.startForegroundService(target)
             } else {
-                context.startService(intent)
+                context.startService(target)
             }
         }
     }

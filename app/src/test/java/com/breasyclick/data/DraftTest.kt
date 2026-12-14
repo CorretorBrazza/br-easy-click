@@ -58,4 +58,21 @@ class DraftTest {
         val draft = Draft(id = "draft-1", targetPackage = "com.exemplo", steps = listOf(tap))
         assertEquals("Rotina rápida", draft.toMacro()?.name)
     }
+
+    @Test
+    fun `leva o intervalo entre toques para a macro`() {
+        val draft = Draft(
+            id = "draft-1",
+            targetPackage = "com.exemplo",
+            intervalMs = 1200L,
+            steps = listOf(tap)
+        )
+        assertEquals(1200L, draft.toMacro()?.intervalMs)
+    }
+
+    @Test
+    fun `intervalo padrao e seguro contra cliques perdidos`() {
+        val draft = Draft(id = "draft-1", targetPackage = "com.exemplo", steps = listOf(tap))
+        assertEquals(700L, draft.toMacro()?.intervalMs)
+    }
 }
