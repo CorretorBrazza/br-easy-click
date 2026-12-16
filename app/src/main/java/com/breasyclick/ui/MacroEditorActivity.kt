@@ -2,6 +2,7 @@ package com.breasyclick.ui
 
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.graphics.Typeface
 import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
@@ -16,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -27,9 +29,6 @@ import com.breasyclick.R
 import com.breasyclick.data.Draft
 import com.breasyclick.data.SaveResult
 import com.breasyclick.model.Action
-import com.breasyclick.model.Branch
-import com.breasyclick.model.Condition
-import com.breasyclick.model.GlobalKind
 import com.breasyclick.model.Macro
 import com.breasyclick.model.RepeatPolicy
 import com.breasyclick.model.Step
@@ -38,6 +37,7 @@ import com.breasyclick.overlay.OverlayService
 import com.breasyclick.util.Apps
 import com.breasyclick.util.MacroValidator
 import com.breasyclick.util.StepDescriber
+import com.breasyclick.util.StepTree
 import com.breasyclick.util.applySystemBarInsets
 import kotlinx.coroutines.launch
 
@@ -49,11 +49,31 @@ class MacroEditorActivity : AppCompatActivity() {
     private lateinit var triggerTextInput: EditText
     private lateinit var intervalButton: Button
     private lateinit var repeatButton: Button
+    private lateinit var undoButton: Button
     private lateinit var stepsContainer: LinearLayout
     private lateinit var statusText: TextView
 
     /** Evita que o preenchimento vindo do rascunho dispare os listeners de volta. */
     private var binding = false
+
+    /** Última lista desenhada; evita reconstruir tudo a cada letra digitada. */
+    private var renderedSteps: List<Step>? = null
+
+    /** Captura de pontos em andamento para uma regra. */
+    private var captureSession: CaptureState? = null
+
+    private data class RuleEdit(
+        val stepId: String,
+        val isNew: Boolean,
+        val rule: Action.IfElse,
+        val name: String?
+    )
+
+    private data class CaptureState(
+        val edit: RuleEdit,
+        val target: RuleEditorDialog.CaptureTarget,
+        val knownIds: Set<String>
+    )
 
     private val container get() = (application as App).container
     private val draftStore get() = container.draftStore
@@ -70,6 +90,7 @@ class MacroEditorActivity : AppCompatActivity() {
         triggerTextInput = findViewById(R.id.inputTriggerText)
         intervalButton = findViewById(R.id.btnInterval)
         repeatButton = findViewById(R.id.btnRepeat)
+        undoButton = findViewById(R.id.btnUndo)
         stepsContainer = findViewById(R.id.stepsContainer)
         statusText = findViewById(R.id.textEditorStatus)
 
@@ -80,6 +101,7 @@ class MacroEditorActivity : AppCompatActivity() {
         )
         intervalButton.setOnClickListener { showIntervalDialog() }
         repeatButton.setOnClickListener { showRepeatDialog() }
+        undoButton.setOnClickListener { undoLastChange() }
 
         triggerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -116,10 +138,18 @@ class MacroEditorActivity : AppCompatActivity() {
 
         val existingId = intent.getStringExtra(EXTRA_MACRO_ID)
         if (existingId != null) {
-            if (draftStore.draft()?.id != existingId) draftStore.load(existingId)
+            if (draftStore.draft()?.id != existingId) {
+                if (!draftStore.load(existingId)) {
+                    BigDialogs.toast(this, "Esta rotina não existe mais.")
+                    finish()
+                    return
+                }
+            }
         } else if (draftStore.draft() == null) {
             draftStore.startNew(targetPackage = intent.getStringExtra(EXTRA_TARGET_PACKAGE))
         }
+
+        onBackPressedDispatcher.addCallback(this) { confirmExit() }
 
         observeDraft()
     }
@@ -134,7 +164,10 @@ class MacroEditorActivity : AppCompatActivity() {
     private fun observeDraft() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                draftStore.state.collect { draft -> renderDraft(draft) }
+                launch { draftStore.state.collect { draft -> renderDraft(draft) } }
+                launch {
+                    draftStore.undoDepth.collect { depth -> undoButton.isEnabled = depth > 0 }
+                }
             }
         }
     }
@@ -168,13 +201,355 @@ class MacroEditorActivity : AppCompatActivity() {
         triggerTextInput.visibility = if (wantedPosition == 1) View.VISIBLE else View.GONE
         binding = false
 
-        renderSteps(draft.steps)
+        if (renderedSteps != draft.steps) {
+            renderedSteps = draft.steps
+            renderSteps(draft.steps)
+        }
+
+        val total = StepTree.flattenSteps(draft.steps).size
         statusText.text = when {
-            draft.steps.isEmpty() -> "Nenhuma ação ainda."
-            else -> "${draft.steps.size} ação(ões) • ${intervalLabel(draft.intervalMs)} entre toques • " +
+            total == 0 -> "Nenhuma ação ainda."
+            else -> "$total ação(ões) • ${intervalLabel(draft.intervalMs)} entre toques • " +
                 StepDescriber.repeatLabel(draft.repeat) + "."
         }
     }
+
+    // ------------------------------------------------------------ lista
+
+    private fun renderSteps(steps: List<Step>) {
+        stepsContainer.removeAllViews()
+        if (steps.isEmpty()) {
+            stepsContainer.addView(
+                TextView(this).apply {
+                    text = "Nenhuma ação ainda. Toque em \"Adicionar ação\"."
+                    textSize = 16f
+                    setPadding(0, BigDialogs.dp(this@MacroEditorActivity, 8), 0, 0)
+                }
+            )
+            return
+        }
+
+        val rows = StepTree.rows(steps)
+        // Quantos passos existem em cada lista (para saber se dá para mover).
+        val siblings = StepTree.paths(steps).groupingBy { it.owner }.eachCount()
+        val inflater = LayoutInflater.from(this)
+        var topNumber = 0
+
+        rows.forEach { row ->
+            when (row) {
+                is StepTree.Row.Header -> {
+                    stepsContainer.addView(
+                        TextView(this).apply {
+                            text = row.label
+                            textSize = 16f
+                            setTypeface(typeface, Typeface.BOLD)
+                            setPadding(
+                                BigDialogs.dp(this@MacroEditorActivity, 8 + 16 * row.depth),
+                                BigDialogs.dp(this@MacroEditorActivity, 8),
+                                0,
+                                BigDialogs.dp(this@MacroEditorActivity, 4)
+                            )
+                        }
+                    )
+                }
+
+                is StepTree.Row.Action -> {
+                    val step = row.step
+                    val item = inflater.inflate(R.layout.item_step, stepsContainer, false)
+                    val indentPx = BigDialogs.dp(this, 16 * (row.path.depth - 1))
+                    (item.layoutParams as? LinearLayout.LayoutParams)?.let {
+                        it.marginStart = indentPx
+                        item.layoutParams = it
+                    }
+
+                    val title = if (row.path.depth == 1) {
+                        topNumber += 1
+                        "$topNumber. ${ActionPicker.stepTitle(step)}"
+                    } else {
+                        "• ${ActionPicker.stepTitle(step)}"
+                    }
+                    item.findViewById<TextView>(R.id.txtStepTitle).text = title
+                    item.findViewById<TextView>(R.id.txtStepDetail).text = StepDescriber.describe(step)
+
+                    val edit = item.findViewById<Button>(R.id.btnEditStep)
+                    edit.text = if (step.action is Action.IfElse) "Editar regra" else "Editar"
+                    edit.setOnClickListener {
+                        openStepMenu(row.path, step)
+                    }
+
+                    val count = siblings[row.path.owner] ?: 1
+                    item.findViewById<Button>(R.id.btnMoveUp).apply {
+                        isEnabled = row.path.index > 0
+                        setOnClickListener { draftStore.moveAt(row.path, -1) }
+                    }
+                    item.findViewById<Button>(R.id.btnMoveDown).apply {
+                        isEnabled = row.path.index < count - 1
+                        setOnClickListener { draftStore.moveAt(row.path, 1) }
+                    }
+                    item.findViewById<Button>(R.id.btnDeleteStep).setOnClickListener {
+                        confirmRemoveStep(row.path, step)
+                    }
+
+                    stepsContainer.addView(item)
+                }
+            }
+        }
+    }
+
+    private fun openStepMenu(path: StepTree.Path, step: Step) {
+        val steps = draftStore.draft()?.steps.orEmpty()
+        val count = StepTree.paths(steps).count { it.owner == path.owner }
+        ActionPicker.editStep(
+            this,
+            step,
+            ActionPicker.Options(
+                canCapture = path.depth == 1,
+                canMoveUp = path.index > 0,
+                canMoveDown = path.index < count - 1
+            )
+        ) { result ->
+            when (result) {
+                is StepEdit.Changed ->
+                    draftStore.updateAt(path) { result.step.copy(id = it.id) }
+
+                is StepEdit.Capture -> captureForStep(step.id)
+
+                StepEdit.OpenRule -> openRuleEditor(step.id)
+
+                StepEdit.MoveUp -> draftStore.moveAt(path, -1)
+                StepEdit.MoveDown -> draftStore.moveAt(path, 1)
+                StepEdit.Remove -> confirmRemoveStep(path, step)
+            }
+        }
+    }
+
+    private fun confirmRemoveStep(path: StepTree.Path, step: Step) {
+        val nested = (step.action as? Action.IfElse)?.let {
+            StepTree.flattenSteps(listOf(step)).size - 1
+        } ?: 0
+        val message = if (nested > 0) {
+            "${StepDescriber.describe(step)}\n\nTambém remove as $nested ação(ões) de dentro da regra."
+        } else {
+            StepDescriber.describe(step)
+        }
+        BigDialogs.confirm(this, "Remover esta ação?", message, "Remover") {
+            draftStore.removeAt(path)
+        }.show()
+    }
+
+    // ------------------------------------------------------------ regra
+
+    private fun openRuleEditor(stepId: String) {
+        val steps = draftStore.draft()?.steps.orEmpty()
+        val (step, _) = StepTree.findWithPath(steps, stepId) ?: return
+        val rule = step.action as? Action.IfElse ?: return
+        showRuleEditor(RuleEdit(stepId = step.id, isNew = false, rule = rule, name = step.name))
+    }
+
+    private fun createRule() {
+        val step = Step(action = Action.IfElse())
+        draftStore.add(step)
+        showRuleEditor(RuleEdit(stepId = step.id, isNew = true, rule = Action.IfElse(), name = null))
+    }
+
+    private fun showRuleEditor(edit: RuleEdit) {
+        // Aplica a regra no rascunho na hora: nenhuma edição se perde ao girar a
+        // tela, ir para a captura ou fechar o diálogo. O editor tem "Desfazer".
+        fun apply(rule: Action.IfElse, name: String?) = applyRule(edit.stepId, rule, name)
+
+        RuleEditorDialog(
+            activity = this,
+            initial = edit.rule,
+            initialName = edit.name,
+            allowCapture = true,
+            onCaptureRequested = { rule, name, target ->
+                apply(rule, name)
+                captureSession = CaptureState(
+                    edit = edit.copy(rule = rule, name = name),
+                    target = target,
+                    knownIds = draftStore.draft()?.steps?.map { it.id }?.toSet().orEmpty()
+                )
+                startCaptureForRule()
+            },
+            onChanged = { rule, name ->
+                apply(rule, name)
+            },
+            onSave = { rule, name ->
+                apply(rule, name)
+                BigDialogs.toast(this, "Regra salva.")
+            },
+            onClosed = {
+                // Regra nova que ficou vazia não deve ocupar espaço na rotina.
+                val step = StepTree.find(draftStore.draft()?.steps.orEmpty(), edit.stepId)
+                val current = step?.action as? Action.IfElse
+                val empty = current == null ||
+                    (current.branches.isEmpty() && current.elseSteps.isEmpty())
+                if (edit.isNew && empty) {
+                    draftStore.remove(edit.stepId)
+                }
+            }
+        ).show()
+    }
+
+    /** Aplica a regra no rascunho, no lugar onde ela estava (ou no fim, se sumiu). */
+    private fun applyRule(stepId: String, rule: Action.IfElse, name: String?) {
+        val path = StepTree.pathOf(draftStore.draft()?.steps.orEmpty(), stepId)
+        if (path != null) {
+            draftStore.updateAt(path) { it.copy(name = name, action = rule) }
+        } else {
+            draftStore.add(Step(id = stepId, name = name, action = rule))
+        }
+    }
+
+    private fun startCaptureForRule() {
+        if (!Settings.canDrawOverlays(this)) {
+            // Mantém a captura pendente: ao voltar do onboarding o editor
+            // reabre a regra com tudo o que já foi feito.
+            BigDialogs.toast(this, "Conceda a permissão de sobreposição para marcar o ponto.")
+            startActivity(Intent(this, PermissionOnboardingActivity::class.java))
+            return
+        }
+        val pkg = draftStore.draft()?.targetPackage.orEmpty()
+        val launch = if (pkg.isNotBlank()) {
+            packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            null
+        }
+        OverlayService.startTapCapture(this, null)
+        if (launch != null) {
+            startActivity(launch)
+        } else {
+            moveTaskToBack(true)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (captureSession != null) {
+            // Deixa o painel gravar o rascunho antes de recolher os pontos.
+            window.decorView.postDelayed({ resumeRuleAfterCapture() }, 350)
+        }
+    }
+
+    /** Junta os pontos marcados na tela com a regra que estava aberta. */
+    private fun resumeRuleAfterCapture() {
+        val capture = captureSession ?: return
+        captureSession = null
+        if (isFinishing) return
+
+        val draft = draftStore.draft()
+        val added = draft?.steps.orEmpty().filter { it.id !in capture.knownIds }
+        // Os pontos novos nascem no topo; eles pertencem à regra.
+        added.forEach { draftStore.remove(it.id) }
+
+        val taps = added.map { step ->
+            step.copy(name = step.name ?: StepDescriber.defaultName(step.action))
+        }
+
+        var rule = capture.edit.rule
+        when (val target = capture.target) {
+            is RuleEditorDialog.CaptureTarget.NewActions -> {
+                if (taps.isNotEmpty()) {
+                    rule = target.section.replaceActions(
+                        rule,
+                        target.section.actions(rule) + taps
+                    )
+                }
+            }
+
+            is RuleEditorDialog.CaptureTarget.MovePoint -> {
+                val tap = taps.firstOrNull()?.action as? Action.TapPoint
+                if (taps.size > 1) {
+                    BigDialogs.toast(this, "Usei o primeiro ponto marcado para reposicionar.")
+                }
+                if (tap != null) {
+                    rule = target.section.replaceActions(
+                        rule,
+                        target.section.actions(rule).map {
+                            if (it.id == target.stepId) {
+                                val current = it.action as? Action.TapPoint
+                                if (current != null) {
+                                    it.copy(action = current.copy(xPct = tap.xPct, yPct = tap.yPct))
+                                } else {
+                                    it
+                                }
+                            } else {
+                                it
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        val reopened = capture.edit.copy(rule = rule)
+        // Grava já a versão com o ponto capturado: fechar o diálogo não perde nada.
+        applyRule(reopened.stepId, rule, reopened.name)
+        showRuleEditor(reopened)
+        if (taps.isEmpty()) {
+            BigDialogs.toast(this, "Nenhum ponto marcado. A regra continua como estava.")
+        }
+    }
+
+    // ------------------------------------------------------------ adicionar
+
+    private fun showAddStepDialog() {
+        BigDialogs.choices(
+            this,
+            "O que a rotina deve fazer?",
+            listOf(
+                BigDialogs.Choice("Tocar na tela", "Marque um ponto no aplicativo") { addTapPointStep() },
+                BigDialogs.Choice("Tocar em um texto", "Ex.: botão \"Aceitar\"") {
+                    ActionPicker.promptTapNode(this) { addNewAction(it) }
+                },
+                BigDialogs.Choice("Esperar um tempo", "Pausa antes da próxima ação") {
+                    ActionPicker.promptWait(this) { addNewAction(it) }
+                },
+                BigDialogs.Choice("Esperar um texto", "Continua quando o texto aparecer ou sumir") {
+                    ActionPicker.chooseWaitText(this) { addNewAction(it) }
+                },
+                BigDialogs.Choice("Deslizar na tela", "Rolar para cima, baixo ou para os lados") {
+                    ActionPicker.chooseSwipe(this) { addNewAction(it) }
+                },
+                BigDialogs.Choice("Botão do celular", "Voltar, tela inicial ou notificações") {
+                    ActionPicker.chooseGlobal(this) { addNewAction(it) }
+                },
+                BigDialogs.Choice("Regra \"Se...\"", "Fazer algo só se um texto aparecer") { createRule() },
+                BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do primeiro clique") {
+                    addNewAction(Action.GoToStart)
+                },
+                BigDialogs.Choice("Parar a rotina", "Termina tudo na hora (end)") {
+                    addNewAction(Action.Stop)
+                }
+            )
+        ).show()
+    }
+
+    private fun addNewAction(action: Action) {
+        draftStore.add(Step(name = StepDescriber.defaultName(action), action = action))
+    }
+
+    private fun addTapPointStep() {
+        if (!Settings.canDrawOverlays(this)) {
+            BigDialogs.toast(this, "Conceda a permissão de sobreposição.")
+            startActivity(Intent(this, PermissionOnboardingActivity::class.java))
+            return
+        }
+        // Estilo autoclicker: abre o app alvo e cada toque vira um ponto.
+        startCaptureOnTarget(null)
+    }
+
+    private fun undoLastChange() {
+        if (draftStore.undo()) {
+            BigDialogs.toast(this, "Alteração desfeita.")
+        } else {
+            BigDialogs.toast(this, "Nada para desfazer.")
+        }
+    }
+
+    // ------------------------------------------------------------ demais telas
 
     /** Lista simples de velocidades, como nos autoclickers. */
     private fun showIntervalDialog() {
@@ -297,38 +672,6 @@ class MacroEditorActivity : AppCompatActivity() {
         BigDialogs.choices(this, "Escolha o aplicativo", choices).show()
     }
 
-    private fun showAddStepDialog() {
-        BigDialogs.choices(
-            this,
-            "O que a rotina deve fazer?",
-            listOf(
-                BigDialogs.Choice("Tocar na tela", "Marque um ponto no aplicativo") { addTapPointStep() },
-                BigDialogs.Choice("Tocar em um texto", "Ex.: botão \"Aceitar\"") { promptTapNode() },
-                BigDialogs.Choice("Esperar um tempo", "Pausa antes da próxima ação") { promptWait() },
-                BigDialogs.Choice("Esperar um texto", "Continua quando o texto aparecer ou sumir") { chooseWaitText() },
-                BigDialogs.Choice("Deslizar na tela", "Rolar para cima, baixo ou para os lados") { chooseSwipe() },
-                BigDialogs.Choice("Botão do celular", "Voltar, tela inicial ou notificações") { chooseGlobal() },
-                BigDialogs.Choice("Regra \"Se...\"", "Fazer algo só se um texto aparecer") { showIfElseBuilderDialog() },
-                BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do primeiro clique") {
-                    addStep(Step(name = "Voltar ao início", action = Action.GoToStart))
-                },
-                BigDialogs.Choice("Parar a rotina", "Termina tudo na hora (end)") {
-                    addStep(Step(name = "Parar a rotina", action = Action.Stop))
-                }
-            )
-        ).show()
-    }
-
-    private fun addTapPointStep() {
-        if (!Settings.canDrawOverlays(this)) {
-            BigDialogs.toast(this, "Conceda a permissão de sobreposição.")
-            startActivity(Intent(this, PermissionOnboardingActivity::class.java))
-            return
-        }
-        // Estilo autoclicker: abre o app alvo e cada toque vira um ponto.
-        startCaptureOnTarget(null)
-    }
-
     /**
      * Abre o app da rotina (se já escolhido) e liga a camada de captura por
      * toque. Sem abrir o app antes, a camada cobriria o launcher e o usuário
@@ -351,466 +694,7 @@ class MacroEditorActivity : AppCompatActivity() {
         }
     }
 
-    private fun promptTapNode() {
-        BigDialogs.promptText(this, "Texto para tocar", "Ex.: Aceitar", "") { text ->
-            addStep(
-                Step(
-                    name = "Tocar em \"$text\"",
-                    action = Action.TapNode(StepDescriber.query(text))
-                )
-            )
-        }.show()
-    }
-
-    private fun promptWait() {
-        BigDialogs.promptNumber(this, "Quanto tempo esperar?", "Segundos (ex.: 2)", 2L) { seconds ->
-            val ms = (seconds * 1000L).coerceAtLeast(100L)
-            addStep(Step(name = "Esperar ${seconds}s", action = Action.Wait(ms)))
-        }.show()
-    }
-
-    private fun chooseWaitText() {
-        BigDialogs.choices(
-            this,
-            "Esperar o texto...",
-            listOf(
-                BigDialogs.Choice("Aparecer na tela") { promptWaitText(absent = false) },
-                BigDialogs.Choice("Sumir da tela") { promptWaitText(absent = true) }
-            )
-        ).show()
-    }
-
-    private fun promptWaitText(absent: Boolean) {
-        val verb = if (absent) "sumir" else "aparecer"
-        BigDialogs.promptText(this, "Texto que deve $verb", "Ex.: Carregando", "") { text ->
-            BigDialogs.promptNumber(this, "Tempo máximo (segundos)", "Ex.: 15", 15L) { seconds ->
-                val timeout = (seconds * 1000L).coerceAtLeast(1000L)
-                addStep(
-                    Step(
-                        name = "Esperar \"$text\" $verb",
-                        action = Action.WaitText(
-                            query = StepDescriber.query(text),
-                            timeoutMs = timeout,
-                            absent = absent
-                        )
-                    )
-                )
-            }.show()
-        }.show()
-    }
-
-    private fun chooseSwipe() {
-        showSwipePicker { label, x1, y1, x2, y2 ->
-            addStep(
-                Step(
-                    name = "Deslizar para $label",
-                    action = Action.Swipe(x1, y1, x2, y2, durationMs = 400)
-                )
-            )
-        }
-    }
-
-    private fun showSwipePicker(onPick: (String, Float, Float, Float, Float) -> Unit) {
-        BigDialogs.choices(
-            this,
-            "Deslizar para...",
-            listOf(
-                BigDialogs.Choice("Cima", "Rolar a tela para cima") { onPick("cima", 0.5f, 0.7f, 0.5f, 0.3f) },
-                BigDialogs.Choice("Baixo", "Rolar a tela para baixo") { onPick("baixo", 0.5f, 0.3f, 0.5f, 0.7f) },
-                BigDialogs.Choice("Esquerda") { onPick("esquerda", 0.8f, 0.5f, 0.2f, 0.5f) },
-                BigDialogs.Choice("Direita") { onPick("direita", 0.2f, 0.5f, 0.8f, 0.5f) }
-            )
-        ).show()
-    }
-
-    private fun chooseGlobal() {
-        showGlobalPicker { kind, label ->
-            addStep(Step(name = label, action = Action.Global(kind)))
-        }
-    }
-
-    private fun showGlobalPicker(onPick: (GlobalKind, String) -> Unit) {
-        BigDialogs.choices(
-            this,
-            "Qual botão do celular?",
-            listOf(
-                BigDialogs.Choice("Voltar", "Volta para a tela anterior") { onPick(GlobalKind.BACK, "Voltar") },
-                BigDialogs.Choice("Tela inicial", "Vai para a tela inicial") { onPick(GlobalKind.HOME, "Ir para a tela inicial") },
-                BigDialogs.Choice("Notificações", "Abre as notificações") { onPick(GlobalKind.NOTIFICATIONS, "Abrir notificações") }
-            )
-        ).show()
-    }
-
-    private fun showIfElseBuilderDialog() {
-        IfElseBuilder { branches, elseSteps, waitMs ->
-            commitIfElse(branches, elseSteps, waitMs)
-        }.start()
-    }
-
-    private fun commitIfElse(branches: List<Branch>, elseSteps: List<Step>, waitMs: Long) {
-        val extra = if (elseSteps.isEmpty()) "" else " + senão"
-        val waitText = if (waitMs > 0) " (espera ${waitMs / 1000}s)" else ""
-        addStep(
-            Step(
-                name = "Regra (${branches.size} condição(ões)$extra)$waitText",
-                action = Action.IfElse(
-                    branches = branches.toList(),
-                    elseSteps = elseSteps.toList(),
-                    waitMs = waitMs
-                )
-            )
-        )
-    }
-
-    /**
-     * Construtor da regra "Se...": condição com espera opcional, várias ações no
-     * ramo "se", ramo "senão" com várias ações e possibilidade de outra condição.
-     */
-    private inner class IfElseBuilder(
-        private val onDone: (List<Branch>, List<Step>, Long) -> Unit
-    ) {
-        private val branches = mutableListOf<Branch>()
-        private val elseSteps = mutableListOf<Step>()
-        private var waitMs = 0L
-
-        fun start() = promptCondition()
-
-        private fun promptCondition() {
-            val condSpinner = Spinner(this@MacroEditorActivity).apply {
-                adapter = ArrayAdapter(
-                    this@MacroEditorActivity,
-                    android.R.layout.simple_spinner_dropdown_item,
-                    arrayOf("Texto aparece", "Texto NÃO aparece")
-                )
-            }
-            val condInput = EditText(this@MacroEditorActivity).apply {
-                hint = "Texto da condição (ex: Aceitar)"
-            }
-            val waitInput = EditText(this@MacroEditorActivity).apply {
-                hint = "Esperar até (segundos). 0 = olhar na hora"
-                inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            }
-            val layout = LinearLayout(this@MacroEditorActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(48, 24, 48, 8)
-                addView(condSpinner)
-                addView(condInput)
-                if (branches.isEmpty()) addView(waitInput)
-            }
-            val title = if (branches.isEmpty()) "Quando..." else "Senão, quando..."
-            val dialog = AlertDialog.Builder(this@MacroEditorActivity)
-                .setTitle(title)
-                .setView(layout)
-                .setPositiveButton("Continuar", null)
-                .setNegativeButton("Cancelar", null)
-                .create()
-            dialog.setOnShowListener {
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                    val text = condInput.text.toString().trim()
-                    if (text.isEmpty()) {
-                        condInput.error = "Digite o texto da condição"
-                        return@setOnClickListener
-                    }
-                    val condition = if (condSpinner.selectedItemPosition == 1) {
-                        Condition.TextDisappear(StepDescriber.query(text))
-                    } else {
-                        Condition.TextAppear(StepDescriber.query(text))
-                    }
-                    if (branches.isEmpty()) {
-                        val seconds = waitInput.text.toString().trim().toLongOrNull() ?: 0L
-                        waitMs = (seconds * 1000L).coerceIn(0L, 10 * 60 * 1000L)
-                    }
-                    dialog.dismiss()
-                    collectThenSteps(condition)
-                }
-            }
-            dialog.show()
-        }
-
-        private fun collectThenSteps(condition: Condition) {
-            val thenSteps = mutableListOf<Step>()
-            collectActions(thenSteps, "Se acontecer: o que fazer?", "Se") {
-                branches.add(Branch(condition = condition, steps = thenSteps.toList()))
-                askFallback()
-            }
-        }
-
-        private fun askFallback() {
-            BigDialogs.choices(
-                this@MacroEditorActivity,
-                "E se a condição não acontecer?",
-                listOf(
-                    BigDialogs.Choice("Não fazer nada", "A rotina segue normalmente") {
-                        onDone(branches, elseSteps, waitMs)
-                    },
-                    BigDialogs.Choice("Fazer algo no senão", "Ex.: voltar ao início da rotina") {
-                        val list = mutableListOf<Step>()
-                        collectActions(list, "Senão: o que fazer?", "Senão") {
-                            elseSteps.addAll(list)
-                            onDone(branches, elseSteps, waitMs)
-                        }
-                    },
-                    BigDialogs.Choice("Testar outro texto antes", "Senão, se aparecer outro texto...") {
-                        promptCondition()
-                    }
-                )
-            ).show()
-        }
-
-        private fun collectActions(
-            target: MutableList<Step>,
-            title: String,
-            prefix: String,
-            onFinish: () -> Unit
-        ) {
-            val choices = mutableListOf<BigDialogs.Choice>()
-            choices += BigDialogs.Choice("Tocar em um texto", "Ex.: botão \"Aceitar\"") {
-                BigDialogs.promptText(
-                    this@MacroEditorActivity,
-                    "Texto para tocar",
-                    "Ex.: Aceitar",
-                    ""
-                ) { text ->
-                    target.add(
-                        Step(
-                            name = "$prefix: tocar em \"$text\"",
-                            action = Action.TapNode(StepDescriber.query(text))
-                        )
-                    )
-                    collectActions(target, title, prefix, onFinish)
-                }.show()
-            }
-            choices += BigDialogs.Choice("Esperar um tempo", "Pausa antes da próxima ação") {
-                BigDialogs.promptNumber(
-                    this@MacroEditorActivity,
-                    "Quanto tempo esperar?",
-                    "Segundos (ex.: 2)",
-                    2L
-                ) { seconds ->
-                    val ms = (seconds * 1000L).coerceAtLeast(100L)
-                    target.add(Step(name = "$prefix: esperar ${seconds}s", action = Action.Wait(ms)))
-                    collectActions(target, title, prefix, onFinish)
-                }.show()
-            }
-            choices += BigDialogs.Choice("Botão do celular", "Voltar, tela inicial ou notificações") {
-                showGlobalPicker { kind, label ->
-                    target.add(Step(name = "$prefix: ${label.lowercase()}", action = Action.Global(kind)))
-                    collectActions(target, title, prefix, onFinish)
-                }
-            }
-            choices += BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do primeiro clique") {
-                target.add(Step(name = "Voltar ao início", action = Action.GoToStart))
-                collectActions(target, title, prefix, onFinish)
-            }
-            choices += BigDialogs.Choice("Parar a rotina", "Termina tudo na hora (end)") {
-                target.add(Step(name = "Parar a rotina", action = Action.Stop))
-                collectActions(target, title, prefix, onFinish)
-            }
-            choices += BigDialogs.Choice(
-                "Concluir",
-                if (target.isEmpty()) "Nenhuma ação neste ramo" else "${target.size} ação(ões) adicionada(s)"
-            ) { onFinish() }
-            BigDialogs.choices(this@MacroEditorActivity, title, choices).show()
-        }
-    }
-
-    private fun showEditStepDialog(index: Int) {
-        val step = draftStore.draft()?.steps?.getOrNull(index) ?: return
-        val choices = mutableListOf<BigDialogs.Choice>()
-
-        when (val current = step.action) {
-            is Action.TapPoint -> choices += BigDialogs.Choice("Marcar um novo ponto", "Abre o marcador na tela") {
-                captureForStep(step.id)
-            }
-
-            is Action.TapNode -> choices += BigDialogs.Choice("Trocar o texto", "Hoje: \"${current.query.value}\"") {
-                BigDialogs.promptText(this, "Texto para tocar", "Ex.: Aceitar", current.query.value) { text ->
-                    updateStep(step) {
-                        it.copy(name = "Tocar em \"$text\"", action = Action.TapNode(StepDescriber.query(text)))
-                    }
-                }.show()
-            }
-
-            is Action.Wait -> choices += BigDialogs.Choice(
-                "Mudar o tempo",
-                "Hoje: ${StepDescriber.describeAction(current)}"
-            ) {
-                BigDialogs.promptNumber(
-                    this,
-                    "Segundos de espera",
-                    "Ex.: 2",
-                    (current.ms / 1000L).coerceAtLeast(1L)
-                ) { seconds ->
-                    val ms = (seconds * 1000L).coerceAtLeast(100L)
-                    updateStep(step) { it.copy(name = "Esperar ${seconds}s", action = Action.Wait(ms)) }
-                }.show()
-            }
-
-            is Action.WaitText -> {
-                val verb = if (current.absent) "sumir" else "aparecer"
-                choices += BigDialogs.Choice("Trocar o texto", "Hoje: \"${current.query.value}\"") {
-                    BigDialogs.promptText(this, "Texto que deve $verb", "Ex.: Carregando", current.query.value) { text ->
-                        updateStep(step) {
-                            it.copy(
-                                name = "Esperar \"$text\" $verb",
-                                action = current.copy(query = StepDescriber.query(text))
-                            )
-                        }
-                    }.show()
-                }
-                choices += BigDialogs.Choice("Mudar o tempo máximo", "Hoje: ${current.timeoutMs / 1000L}s") {
-                    BigDialogs.promptNumber(
-                        this,
-                        "Tempo máximo (segundos)",
-                        "Ex.: 15",
-                        (current.timeoutMs / 1000L).coerceAtLeast(1L)
-                    ) { seconds ->
-                        val timeout = (seconds * 1000L).coerceAtLeast(1000L)
-                        updateStep(step) { it.copy(action = current.copy(timeoutMs = timeout)) }
-                    }.show()
-                }
-            }
-
-            is Action.Swipe -> choices += BigDialogs.Choice(
-                "Mudar a direção",
-                "Hoje: ${StepDescriber.describeAction(current)}"
-            ) {
-                showSwipePicker { label, x1, y1, x2, y2 ->
-                    updateStep(step) {
-                        it.copy(
-                            name = "Deslizar para $label",
-                            action = Action.Swipe(x1, y1, x2, y2, durationMs = 400)
-                        )
-                    }
-                }
-            }
-
-            is Action.Global -> choices += BigDialogs.Choice(
-                "Trocar o botão",
-                "Hoje: ${StepDescriber.describeAction(current)}"
-            ) {
-                showGlobalPicker { kind, label ->
-                    updateStep(step) { it.copy(name = label, action = Action.Global(kind)) }
-                }
-            }
-
-            is Action.IfElse -> {
-                val waitLabel = if (current.waitMs > 0) "${current.waitMs / 1000}s" else "na hora"
-                choices += BigDialogs.Choice(
-                    "Mudar a espera da condição",
-                    "Hoje: $waitLabel"
-                ) {
-                    BigDialogs.promptNumber(
-                        this,
-                        "Esperar a condição por (segundos)",
-                        "0 = olhar na hora",
-                        current.waitMs / 1000L
-                    ) { seconds ->
-                        updateStep(step) {
-                            it.copy(action = current.copy(waitMs = (seconds * 1000L).coerceAtLeast(0L)))
-                        }
-                    }.show()
-                }
-                choices += BigDialogs.Choice("Recriar a regra", "Apaga esta regra e cria outra") {
-                    draftStore.remove(step.id)
-                    showIfElseBuilderDialog()
-                }
-            }
-
-            Action.Stop, Action.GoToStart -> Unit
-        }
-
-        if (choices.isEmpty()) {
-            BigDialogs.toast(this, "Esta ação não pode ser editada aqui.")
-            return
-        }
-        BigDialogs.choices(this, "Editar ação ${index + 1}", choices).show()
-    }
-
-    private fun addStep(step: Step) {
-        draftStore.add(step)
-    }
-
-    private fun updateStep(original: Step, transform: (Step) -> Step) {
-        draftStore.update(original.id, transform)
-    }
-
-    private fun removeStep(step: Step) {
-        draftStore.remove(step.id)
-    }
-
-    private fun renderSteps(steps: List<Step>) {
-        stepsContainer.removeAllViews()
-        if (steps.isEmpty()) {
-            stepsContainer.addView(
-                TextView(this).apply {
-                    text = "Nenhuma ação ainda. Toque em \"Adicionar ação\"."
-                    textSize = 16f
-                    setPadding(0, BigDialogs.dp(this@MacroEditorActivity, 8), 0, 0)
-                }
-            )
-            return
-        }
-
-        val inflater = LayoutInflater.from(this)
-        steps.forEachIndexed { index, step ->
-            val item = inflater.inflate(R.layout.item_step, stepsContainer, false)
-            item.findViewById<TextView>(R.id.txtStepTitle).text = "${index + 1}. ${stepTitle(step)}"
-            item.findViewById<TextView>(R.id.txtStepDetail).text = StepDescriber.describe(step)
-
-            val edit = item.findViewById<Button>(R.id.btnEditStep)
-            if (step.action is Action.TapPoint) {
-                edit.text = "Marcar ponto"
-                edit.setOnClickListener { captureForStep(step.id) }
-            } else {
-                edit.text = "Editar"
-                edit.setOnClickListener { showEditStepDialog(index) }
-            }
-
-            item.findViewById<Button>(R.id.btnMoveUp).apply {
-                isEnabled = index > 0
-                setOnClickListener {
-                    val current = draftStore.draft()?.steps?.indexOfFirst { it.id == step.id } ?: -1
-                    if (current > 0) draftStore.move(current, current - 1)
-                }
-            }
-            item.findViewById<Button>(R.id.btnMoveDown).apply {
-                isEnabled = index < steps.lastIndex
-                setOnClickListener {
-                    val current = draftStore.draft()?.steps?.indexOfFirst { it.id == step.id } ?: -1
-                    if (current >= 0 && current < steps.lastIndex) draftStore.move(current, current + 1)
-                }
-            }
-            item.findViewById<Button>(R.id.btnDeleteStep).setOnClickListener {
-                BigDialogs.confirm(
-                    this,
-                    "Remover esta ação?",
-                    StepDescriber.describe(step),
-                    "Remover"
-                ) { removeStep(step) }.show()
-            }
-
-            stepsContainer.addView(item)
-        }
-    }
-
-    private fun stepTitle(step: Step): String {
-        step.name?.takeIf { it.isNotBlank() }?.let { return it }
-        return when (val action = step.action) {
-            is Action.TapPoint -> "Tocar na tela"
-            is Action.TapNode -> "Tocar em \"${action.query.value}\""
-            is Action.Swipe -> StepDescriber.describeAction(action)
-            is Action.Global -> StepDescriber.describeAction(action)
-            is Action.Wait -> StepDescriber.describeAction(action)
-            is Action.WaitText -> "Esperar um texto"
-            is Action.IfElse -> "Regra condicional"
-            Action.Stop -> "Parar a rotina"
-            Action.GoToStart -> "Voltar ao início"
-        }
-    }
-
     private fun captureForStep(stepId: String) {
-        if (draftStore.draft()?.steps?.any { it.id == stepId } != true) return
         if (!Settings.canDrawOverlays(this)) {
             BigDialogs.toast(this, "Conceda a permissão de sobreposição.")
             startActivity(Intent(this, PermissionOnboardingActivity::class.java))
@@ -831,6 +715,38 @@ class MacroEditorActivity : AppCompatActivity() {
         Toast.makeText(this, "Painel aberto com a rotina em edição.", Toast.LENGTH_SHORT).show()
         // O painel flutuante serve para trabalhar no app alvo; minimiza o editor.
         moveTaskToBack(true)
+    }
+
+    // ------------------------------------------------------------ sair/salvar
+
+    private fun confirmExit() {
+        val draft = draftStore.draft()
+        if (draft == null) {
+            finish()
+            return
+        }
+        val emptyNew = draft.isNew && draft.steps.isEmpty() &&
+            draft.name.isBlank() && draft.targetPackage.isBlank()
+        if (!emptyNew && !draftStore.isDirty()) {
+            finish()
+            return
+        }
+        if (emptyNew) {
+            draftStore.discard()
+            finish()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Salvar alterações?")
+            .setMessage("Você mudou a rotina e ainda não salvou.")
+            .setPositiveButton("Salvar") { _, _ -> saveMacro() }
+            .setNegativeButton("Sair sem salvar") { _, _ ->
+                draftStore.discard()
+                finish()
+            }
+            .setNeutralButton("Continuar editando", null)
+            .create()
+            .show()
     }
 
     private fun saveMacro() {

@@ -11,6 +11,11 @@ Automação de cliques por macro no Android (acessibilidade), focada em **produt
 - Intervalo global entre toques (padrão 700 ms) com presets no editor e no painel
 - Repetição configurável: uma vez, N vezes, por um tempo ou até parar
 - Regra "Se..." com espera da condição, várias ações por ramo, senão e ações Parar/Voltar ao início
+- Edição de rotina que preserva a ordem: abre preenchida, salva no mesmo lugar e mostra os passos de dentro da regra
+- Editor de regra persistente: editar condições, ações do "se" e do "senão" (inclusive trocar o tipo e marcar pontos na tela) com aplicação imediata — girar a tela ou ir capturar não perde nada
+- Desfazer alterações e aviso "Salvar alterações?" ao sair; rotina marcada como "em edição" na lista
+- Passos com ids únicos (migração e carga reparam ids repetidos), evitando editar um passo e mudar outro
+- Caminhos por id verificados em toda edição: caminho antigo não altera o passo errado
 - Captura por toque estilo autoclicker: cada toque na tela vira um ponto exato
 - Overlay flutuante com marcadores, contador de ações e ocultação durante a execução
 - Rascunho único compartilhado entre o editor e o painel flutuante (persistente)

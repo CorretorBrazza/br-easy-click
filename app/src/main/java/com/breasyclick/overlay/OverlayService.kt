@@ -241,8 +241,10 @@ class OverlayService : Service() {
         val speed = formatInterval(draft?.intervalMs ?: com.breasyclick.model.Macro.DEFAULT_INTERVAL_MS)
         title.text = when {
             draft == null -> "Toque em + • $speed"
-            draft.name.isBlank() -> "${draft.steps.size} ação(ões) • $speed"
-            else -> "${draft.name} • ${draft.steps.size} • $speed"
+            draft.name.isBlank() ->
+                "${com.breasyclick.util.StepTree.flattenSteps(draft.steps).size} ação(ões) • $speed"
+            else ->
+                "${draft.name} • ${com.breasyclick.util.StepTree.flattenSteps(draft.steps).size} • $speed"
         }
     }
 
@@ -553,14 +555,14 @@ class OverlayService : Service() {
     }
 
     private fun addTextStep(text: String) {
-        val draft = ensureDraft()
+        ensureDraft()
         container.draftStore.add(
             Step(
                 name = "Tocar em \"$text\"",
                 action = Action.TapNode(TextQuery(text))
             )
         )
-        toast("Ação de texto adicionada (${draft.steps.size + 1}). Veja no app.")
+        toast("Ação de texto adicionada. Veja no app.")
     }
 
     private fun togglePlayStop() {
@@ -897,7 +899,9 @@ class OverlayService : Service() {
             toast("Nenhuma rotina salva")
             return
         }
-        val names = list.map { "${it.name} (${it.steps.size} ações)" }.toTypedArray()
+        val names = list.map {
+            "${it.name} (${com.breasyclick.util.StepTree.flattenSteps(it.steps).size} ações)"
+        }.toTypedArray()
         val dialog = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Executar rotina salva")
             .setItems(names) { _, which ->

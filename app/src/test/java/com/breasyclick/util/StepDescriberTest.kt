@@ -71,4 +71,20 @@ class StepDescriberTest {
             StepDescriber.describeAction(rule)
         )
     }
+
+    @Test
+    fun `nome padrao acompanha o tipo da acao`() {
+        assertEquals("Esperar 2 s", StepDescriber.defaultName(Action.Wait(2_000)))
+        assertEquals("Parar a rotina", StepDescriber.defaultName(Action.Stop))
+        assertEquals(
+            "Se aparecer \"OK\"",
+            StepDescriber.describeRuleTitle(
+                Action.IfElse(
+                    branches = listOf(
+                        Branch(Condition.TextAppear(TextQuery("OK")), emptyList())
+                    )
+                )
+            )
+        )
+    }
 }

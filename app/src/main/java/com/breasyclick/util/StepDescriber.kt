@@ -41,6 +41,32 @@ object StepDescriber {
         Action.GoToStart -> "Voltar ao início da rotina"
     }
 
+    /**
+     * Nome curto usado na lista de passos. Antes o passo nascia com o nome da
+     * ação antiga ("Toque 3") e continuava errado depois de trocar o tipo.
+     */
+    fun defaultName(action: Action): String = when (action) {
+        is Action.TapPoint -> "Toque na tela"
+        is Action.TapNode -> "Toque em \"${action.query.value}\""
+        is Action.Swipe -> describeSwipe(action)
+        is Action.Global -> when (action.kind) {
+            com.breasyclick.model.GlobalKind.BACK -> "Apertar Voltar"
+            com.breasyclick.model.GlobalKind.HOME -> "Ir para a tela inicial"
+            com.breasyclick.model.GlobalKind.NOTIFICATIONS -> "Abrir as notificações"
+        }
+        is Action.Wait -> "Esperar ${formatSeconds(action.ms)}"
+        is Action.WaitText -> "Esperar texto"
+        is Action.IfElse -> "Regra Se/Senão"
+        Action.Stop -> "Parar a rotina"
+        Action.GoToStart -> "Voltar ao início"
+    }
+
+    /** Título resumido de uma regra para a lista de passos. */
+    fun describeRuleTitle(action: Action.IfElse): String {
+        val first = action.branches.firstOrNull() ?: return "Regra Se/Senão"
+        return describeCondition(first.condition) ?: "Sempre"
+    }
+
     fun describeCondition(condition: Condition): String? = when (condition) {
         Condition.None -> null
         is Condition.Delay -> "Depois de ${formatSeconds(condition.ms)}"

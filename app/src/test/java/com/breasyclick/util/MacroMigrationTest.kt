@@ -84,6 +84,22 @@ class MacroMigrationTest {
     }
 
     @Test
+    fun `passos derivados recebem ids proprios`() {
+        val step = Step(
+            id = "original",
+            name = "Delay 1s",
+            condition = Condition.Delay(1000),
+            action = tap
+        )
+
+        val migrated = MacroMigration.migrateSteps(listOf(step))
+
+        assertEquals(2, migrated.size)
+        assertEquals("original", migrated[1].id)
+        assertEquals(2, migrated.map { it.id }.toSet().size)
+    }
+
+    @Test
     fun `upgrade tambem migra passos dentro de regras condicionais`() {
         val inner = Step(
             name = "Regra interna",
@@ -110,5 +126,7 @@ class MacroMigrationTest {
         assertEquals(2, innerSteps.size)
         assertEquals(Action.Wait(500), innerSteps[0].action)
         assertEquals(tap, innerSteps[1].action)
+        // Derivar passos não pode repetir id: era o que fazia editar um e mudar outro.
+        assertEquals(emptyList<String>(), StepTree.duplicateIds(upgraded[0].steps))
     }
 }

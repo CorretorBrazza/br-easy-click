@@ -24,30 +24,31 @@ object MacroMigration {
 
     const val CURRENT_SCHEMA = 2
 
-    fun upgrade(macros: List<Macro>): List<Macro> =
-        macros.map { macro -> macro.copy(steps = migrateSteps(macro.steps)) }
+    fun upgrade(macros: List<Macro>): List<Macro> = macros.map { macro ->
+        macro.copy(steps = migrateSteps(macro.steps))
+    }
 
     fun migrateSteps(steps: List<Step>): List<Step> =
-        steps.flatMap { migrateStep(it) }
+        StepTree.ensureUniqueIds(steps.flatMap { migrateStep(it) })
 
     private fun migrateStep(step: Step): List<Step> {
         val migratedAction = migrateAction(step.action)
-        val base = step.copy(condition = Condition.None, action = migratedAction)
+        val base = step.copy(condition = Condition.None, action = migratedAction, name = null)
 
         return when (val condition = step.condition) {
             Condition.None -> listOf(base)
 
             is Condition.Delay -> {
-                val wait = step.copy(
-                    condition = Condition.None,
+                val wait = Step(
+                    name = StepDescriber.defaultName(Action.Wait(condition.ms.coerceAtLeast(0L))),
                     action = Action.Wait(condition.ms.coerceAtLeast(0L))
                 )
                 if (isSyntheticDelayTap(step)) listOf(wait) else listOf(wait, base)
             }
 
             is Condition.TextAppear -> listOf(
-                step.copy(
-                    condition = Condition.None,
+                Step(
+                    name = "Esperar texto",
                     action = Action.WaitText(
                         query = condition.query,
                         timeoutMs = step.timeoutMs ?: 15_000
@@ -57,8 +58,8 @@ object MacroMigration {
             )
 
             is Condition.TextDisappear -> listOf(
-                step.copy(
-                    condition = Condition.None,
+                Step(
+                    name = "Esperar texto sumir",
                     action = Action.WaitText(
                         query = condition.query,
                         timeoutMs = step.timeoutMs ?: 15_000,

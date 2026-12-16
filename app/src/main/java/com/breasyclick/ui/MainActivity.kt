@@ -41,6 +41,7 @@ import com.breasyclick.overlay.OverlayService
 import com.breasyclick.service.AutomationAccessibilityService
 import com.breasyclick.util.Apps
 import com.breasyclick.util.StepDescriber
+import com.breasyclick.util.StepTree
 import com.breasyclick.util.applySystemBarInsets
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -212,7 +213,9 @@ class MainActivity : AppCompatActivity() {
                 listOf(
                     BigDialogs.Choice(
                         "Continuar a rotina",
-                        draft.name.ifBlank { "${draft.steps.size} ação(ões)" }
+                        draft.name.ifBlank {
+                            "${StepTree.flattenSteps(draft.steps).size} ação(ões)"
+                        }
                     ) {
                         startActivity(Intent(this, MacroEditorActivity::class.java))
                     },
@@ -245,7 +248,11 @@ class MainActivity : AppCompatActivity() {
                 "\"${draft.name.ifBlank { "Rotina em edição" }}\" ainda não foi salva.",
                 "Descartar e editar"
             ) {
-                container.draftStore.load(macro.id)
+                if (!container.draftStore.load(macro.id)) {
+                    BigDialogs.toast(this, "Esta rotina não existe mais.")
+                    refreshStatus()
+                    return@confirm
+                }
                 startActivity(
                     Intent(this, MacroEditorActivity::class.java)
                         .putExtra(MacroEditorActivity.EXTRA_MACRO_ID, macro.id)
@@ -253,7 +260,11 @@ class MainActivity : AppCompatActivity() {
             }.show()
             return
         }
-        if (draft?.id != macro.id) container.draftStore.load(macro.id)
+        if (draft?.id != macro.id && !container.draftStore.load(macro.id)) {
+            BigDialogs.toast(this, "Esta rotina não existe mais.")
+            refreshStatus()
+            return
+        }
         startActivity(
             Intent(this, MacroEditorActivity::class.java)
                 .putExtra(MacroEditorActivity.EXTRA_MACRO_ID, macro.id)
@@ -297,7 +308,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             "Aplicativo não escolhido"
         }
-        txtDraftInfo.text = "$app • ${draft.steps.size} ação(ões)"
+        txtDraftInfo.text = "$app • ${StepTree.flattenSteps(draft.steps).size} ação(ões)"
     }
 
     private fun renderMacros(macros: List<Macro>, selectedId: String?) {
@@ -319,10 +330,17 @@ class MainActivity : AppCompatActivity() {
         macros.forEach { macro ->
             val item = inflater.inflate(R.layout.item_macro, macrosList, false)
 
-            item.findViewById<TextView>(R.id.txtMacroName).text =
-                if (macro.id == selectedId) "${macro.name}  ✓" else macro.name
+            val editingDraft = container.draftStore.draft()
+            val editingThis = editingDraft?.id == macro.id
+            val unsaved = editingThis && container.draftStore.isDirty()
+            item.findViewById<TextView>(R.id.txtMacroName).text = when {
+                unsaved -> "${macro.name}  ✏️ em edição (não salva)"
+                editingThis -> "${macro.name}  ✏️ em edição"
+                macro.id == selectedId -> "${macro.name}  ✓"
+                else -> macro.name
+            }
 
-            val actions = macro.steps.count { it.enabled }
+            val actions = StepTree.flattenSteps(macro.steps).count { it.enabled }
             item.findViewById<TextView>(R.id.txtMacroInfo).text =
                 "${Apps.label(pm, macro.targetPackage)} • $actions ação(ões) • ${if (macro.enabled) "Ativa" else "Desativada"}"
 

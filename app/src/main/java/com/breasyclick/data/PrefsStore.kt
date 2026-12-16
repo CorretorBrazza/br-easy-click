@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.breasyclick.BuildConfig
 import com.breasyclick.model.Macro
 import com.breasyclick.util.MacroMigration
+import com.breasyclick.util.StepTree
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import timber.log.Timber
@@ -33,14 +34,22 @@ class PrefsStore(ctx: Context) {
         val raw = prefs.getString(key, null) ?: return emptyList()
         return try {
             val envelope = json.decodeFromString<MacroEnvelope>(raw)
-            if (envelope.schemaVersion < MacroMigration.CURRENT_SCHEMA) {
-                val upgraded = MacroMigration.upgrade(envelope.macros)
-                saveAll(upgraded)
-                Timber.i("Macros migradas para schema %d", MacroMigration.CURRENT_SCHEMA)
-                upgraded
-            } else {
-                envelope.macros
+            val needsUpgrade = envelope.schemaVersion < MacroMigration.CURRENT_SCHEMA
+            val base = if (needsUpgrade) MacroMigration.upgrade(envelope.macros) else envelope.macros
+            // Reparo defensivo: macros antigas já foram gravadas com ids repetidos
+            // (o migrador criava dois passos com o mesmo id, e editar um mexia no outro).
+            val repaired = base.map { macro ->
+                if (StepTree.duplicateIds(macro.steps).isEmpty()) {
+                    macro
+                } else {
+                    macro.copy(steps = StepTree.ensureUniqueIds(macro.steps))
+                }
             }
+            if (needsUpgrade || repaired != base) {
+                saveAll(repaired)
+                Timber.i("Macros migradas/reparadas para schema %d", MacroMigration.CURRENT_SCHEMA)
+            }
+            repaired
         } catch (e: Exception) {
             val backupKey = "${key}_corrupt_${System.currentTimeMillis()}"
             prefs.edit()
@@ -79,7 +88,13 @@ class PrefsStore(ctx: Context) {
     fun loadDraft(): DraftSnapshot? {
         val raw = prefs.getString(keyDraft, null) ?: return null
         return try {
-            json.decodeFromString<DraftSnapshot>(raw)
+            val snapshot = json.decodeFromString<DraftSnapshot>(raw)
+            val steps = StepTree.ensureUniqueIds(snapshot.steps)
+            if (steps != snapshot.steps) {
+                snapshot.copy(steps = steps).also { saveDraft(it) }
+            } else {
+                snapshot
+            }
         } catch (e: Exception) {
             Timber.e(e, "Rascunho corrompido; descartando")
             prefs.edit().remove(keyDraft).apply()

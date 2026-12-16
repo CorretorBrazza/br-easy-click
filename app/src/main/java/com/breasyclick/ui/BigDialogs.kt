@@ -70,6 +70,7 @@ object BigDialogs {
         title: String,
         hint: String,
         initial: String = "",
+        allowEmpty: Boolean = false,
         onOk: (String) -> Unit
     ): AlertDialog {
         val input = EditText(activity).apply {
@@ -97,7 +98,7 @@ object BigDialogs {
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).textSize = 17f
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val value = input.text?.toString()?.trim().orEmpty()
-                if (value.isEmpty()) {
+                if (value.isEmpty() && !allowEmpty) {
                     input.error = "Digite um valor"
                     return@setOnClickListener
                 }
