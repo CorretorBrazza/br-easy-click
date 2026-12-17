@@ -347,9 +347,12 @@ class MacroEditorActivity : AppCompatActivity() {
     }
 
     private fun createRule() {
-        val step = Step(action = Action.IfElse())
+        // 15 s de espera padrão: evita que o "senão" dispare antes do texto aparecer.
+        // Pode ser mudado em Opções avançadas.
+        val initialRule = Action.IfElse(waitMs = 15_000L)
+        val step = Step(action = initialRule)
         draftStore.add(step)
-        showRuleEditor(RuleEdit(stepId = step.id, isNew = true, rule = Action.IfElse(), name = null))
+        showRuleEditor(RuleEdit(stepId = step.id, isNew = true, rule = initialRule, name = null))
     }
 
     private fun showRuleEditor(edit: RuleEdit) {
@@ -507,20 +510,34 @@ class MacroEditorActivity : AppCompatActivity() {
                 BigDialogs.Choice("Esperar um tempo", "Pausa antes da próxima ação") {
                     ActionPicker.promptWait(this) { addNewAction(it) }
                 },
+                BigDialogs.Choice("Deslizar a tela", "Rolar para cima, baixo ou para os lados") {
+                    ActionPicker.chooseSwipe(this) { addNewAction(it) }
+                },
+                BigDialogs.Choice("Quando acontecer algo...", "Só fazer se um texto aparecer (ou sumir)") {
+                    createRule()
+                },
+                BigDialogs.Choice("Mais opções", "Esperar texto, botão do celular, parar...") {
+                    showMoreActionsDialog()
+                }
+            )
+        ).show()
+    }
+
+    private fun showMoreActionsDialog() {
+        BigDialogs.choices(
+            this,
+            "Mais opções",
+            listOf(
                 BigDialogs.Choice("Esperar um texto", "Continua quando o texto aparecer ou sumir") {
                     ActionPicker.chooseWaitText(this) { addNewAction(it) }
-                },
-                BigDialogs.Choice("Deslizar na tela", "Rolar para cima, baixo ou para os lados") {
-                    ActionPicker.chooseSwipe(this) { addNewAction(it) }
                 },
                 BigDialogs.Choice("Botão do celular", "Voltar, tela inicial ou notificações") {
                     ActionPicker.chooseGlobal(this) { addNewAction(it) }
                 },
-                BigDialogs.Choice("Regra \"Se...\"", "Fazer algo só se um texto aparecer") { createRule() },
                 BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do primeiro clique") {
                     addNewAction(Action.GoToStart)
                 },
-                BigDialogs.Choice("Parar a rotina", "Termina tudo na hora (end)") {
+                BigDialogs.Choice("Parar a rotina", "Termina tudo na hora") {
                     addNewAction(Action.Stop)
                 }
             )

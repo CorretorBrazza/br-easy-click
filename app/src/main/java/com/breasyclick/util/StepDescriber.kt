@@ -56,14 +56,14 @@ object StepDescriber {
         }
         is Action.Wait -> "Esperar ${formatSeconds(action.ms)}"
         is Action.WaitText -> "Esperar texto"
-        is Action.IfElse -> "Regra Se/Senão"
+        is Action.IfElse -> "Quando acontecer algo"
         Action.Stop -> "Parar a rotina"
         Action.GoToStart -> "Voltar ao início"
     }
 
     /** Título resumido de uma regra para a lista de passos. */
     fun describeRuleTitle(action: Action.IfElse): String {
-        val first = action.branches.firstOrNull() ?: return "Regra Se/Senão"
+        val first = action.branches.firstOrNull() ?: return "Quando acontecer algo"
         return describeCondition(first.condition) ?: "Sempre"
     }
 

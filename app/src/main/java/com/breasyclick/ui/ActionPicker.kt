@@ -62,22 +62,34 @@ object ActionPicker {
         choices += BigDialogs.Choice("Esperar um tempo", "Pausa antes da próxima ação") {
             promptWait(activity) { onPick(ActionPick.Chosen(it)) }
         }
-        choices += BigDialogs.Choice("Esperar um texto", "Continua quando o texto aparecer ou sumir") {
-            chooseWaitText(activity) { onPick(ActionPick.Chosen(it)) }
-        }
-        choices += BigDialogs.Choice("Deslizar na tela", "Rolar para cima, baixo ou para os lados") {
+        choices += BigDialogs.Choice("Deslizar a tela", "Rolar para cima, baixo ou para os lados") {
             chooseSwipe(activity) { onPick(ActionPick.Chosen(it)) }
         }
-        choices += BigDialogs.Choice("Botão do celular", "Voltar, tela inicial ou notificações") {
-            chooseGlobal(activity) { onPick(ActionPick.Chosen(it)) }
+        choices += BigDialogs.Choice("Mais opções", "Esperar texto, botão do celular, parar...") {
+            chooseMoreActions(activity, onPick)
         }
-        choices += BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do primeiro clique") {
-            onPick(ActionPick.Chosen(Action.GoToStart))
-        }
-        choices += BigDialogs.Choice("Parar a rotina", "Termina tudo na hora") {
-            onPick(ActionPick.Chosen(Action.Stop))
-        }
-        BigDialogs.choices(activity, "O que a rotina deve fazer?", choices).show()
+        BigDialogs.choices(activity, "O que fazer?", choices).show()
+    }
+
+    private fun chooseMoreActions(activity: Activity, onPick: (ActionPick) -> Unit) {
+        BigDialogs.choices(
+            activity,
+            "Mais opções",
+            listOf(
+                BigDialogs.Choice("Esperar um texto", "Continua quando o texto aparecer ou sumir") {
+                    chooseWaitText(activity) { onPick(ActionPick.Chosen(it)) }
+                },
+                BigDialogs.Choice("Botão do celular", "Voltar, tela inicial ou notificações") {
+                    chooseGlobal(activity) { onPick(ActionPick.Chosen(it)) }
+                },
+                BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do primeiro clique") {
+                    onPick(ActionPick.Chosen(Action.GoToStart))
+                },
+                BigDialogs.Choice("Parar a rotina", "Termina tudo na hora") {
+                    onPick(ActionPick.Chosen(Action.Stop))
+                }
+            )
+        ).show()
     }
 
     // ------------------------------------------------------------- edição

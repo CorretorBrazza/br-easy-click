@@ -17,15 +17,13 @@ import com.breasyclick.util.StepDescriber
 import com.breasyclick.util.StepTree
 
 /**
- * Editor da regra "Se/Senão" que fica aberto enquanto o usuário trabalha.
+ * Editor simples de regra "Quando acontecer algo...".
  *
- * Antes só existia "Recriar a regra": apagava tudo e abria um construtor vazio,
- * e a regra nova ia para o fim da rotina. Agora o diálogo abre preenchido, edita
- * condições e ações (inclusive as de dentro) e devolve a regra pronta para ser
- * salva **no mesmo lugar**.
+ * Fluxo principal (perguntas óbvias): condição -> ação -> senão.
+ * Opções avançadas ficam escondidas, mas acessíveis.
  *
- * Cada mudança é aplicada na hora pelo [onChanged]; "Fechar" mantém o que foi
- * feito (o editor tem "Desfazer") e "Salvar regra" só confirma e fecha.
+ * Cada mudança é aplicada na hora ([onChanged]); "Fechar" mantém o que foi
+ * feito (o editor tem "Desfazer") e "Salvar" confirma.
  */
 class RuleEditorDialog(
     private val activity: Activity,
@@ -55,6 +53,7 @@ class RuleEditorDialog(
 
     private var rule: Action.IfElse = initial
     private var name: String? = initialName
+    private var advanced: Boolean = isComplex(initial)
 
     private var finished = false
 
@@ -69,9 +68,9 @@ class RuleEditorDialog(
         val scroll = ScrollView(activity).apply { addView(body) }
 
         dialog = AlertDialog.Builder(activity)
-            .setTitle("Regra Se/Senão")
+            .setTitle("Quando acontecer algo...")
             .setView(scroll)
-            .setPositiveButton("Salvar regra", null)
+            .setPositiveButton("Salvar", null)
             .setNegativeButton("Fechar", null)
             .create()
 
@@ -84,10 +83,162 @@ class RuleEditorDialog(
                 textSize = 17f
                 setOnClickListener { close() }
             }
-            render()
+            if (rule.branches.isEmpty() && rule.elseSteps.isEmpty()) {
+                render()
+                startWizard()
+            } else {
+                render()
+            }
         }
         dialog.setOnDismissListener { if (!finished) onClosed() }
         dialog.show()
+    }
+
+    // ---------------------------------------------------------------- wizard
+
+    private fun startWizard() {
+        // Q1: tipo de condição
+        BigDialogs.choices(
+            activity,
+            "Quando isso deve acontecer?",
+            listOf(
+                BigDialogs.Choice("Quando aparecer um texto na tela", "Ex.: \"Aceitar\", \"Continuar\"") {
+                    askConditionText(absent = false)
+                },
+                BigDialogs.Choice("Quando um texto sumir da tela", "Ex.: \"Carregando\" sumiu") {
+                    askConditionText(absent = true)
+                }
+            )
+        ).also { d ->
+            d.setOnCancelListener {
+                // Usuário cancelou o wizard: mantém regra vazia e mostra resumo mínimo.
+                render()
+            }
+        }.show()
+    }
+
+    private fun askConditionText(absent: Boolean) {
+        val label = if (absent) "Qual texto deve sumir?" else "Qual texto deve aparecer?"
+        val hint = if (absent) "Ex.: Carregando" else "Ex.: Aceitar"
+        BigDialogs.promptText(activity, label, hint, "") { text ->
+            val condition = if (absent) {
+                Condition.TextDisappear(StepDescriber.query(text))
+            } else {
+                Condition.TextAppear(StepDescriber.query(text))
+            }
+            rule = rule.copy(branches = listOf(Branch(condition, emptyList())))
+            onChanged(rule, name)
+            render() // fallback se o próximo diálogo for cancelado
+            askThenAction(condition)
+        }.also { d ->
+            d.setOnCancelListener { render() }
+        }.show()
+    }
+
+    private fun askThenAction(condition: Condition) {
+        val text = conditionText(condition)
+        val isAbsent = condition is Condition.TextDisappear
+        val choices = mutableListOf<BigDialogs.Choice>()
+
+        if (!isAbsent) {
+            choices += BigDialogs.Choice("Tocar nesse texto", "Toca em \"$text\" (recomendado)") {
+                val step = Step(name = "Tocar em \"$text\"", action = Action.TapNode(StepDescriber.query(text)))
+                setThenSteps(listOf(step))
+                render()
+                askElseAction(condition)
+            }
+        }
+        if (allowCapture) {
+            choices += BigDialogs.Choice("Tocar em um ponto da tela", "Você marca o ponto no app") {
+                // Guarda condição e pede captura; o ponto volta pelo fluxo normal.
+                rule = ensureBranch(rule, condition)
+                onChanged(rule, name)
+                requestCapture(CaptureTarget.NewActions(Section.Then(0)))
+            }
+        }
+        choices += BigDialogs.Choice(
+            if (isAbsent) "Tocar em um texto" else "Tocar em outro texto",
+            if (isAbsent) "Ex.: botão \"OK\"" else "Digitar outro texto para tocar"
+        ) {
+            ActionPicker.promptTapNode(activity) { action ->
+                val t = (action as? Action.TapNode)?.query?.value ?: text
+                setThenSteps(listOf(Step(name = "Tocar em \"$t\"", action = action)))
+                render()
+                askElseAction(condition)
+            }
+        }
+        choices += BigDialogs.Choice("Outra ação...", "Esperar, deslizar, botão do celular...") {
+            render()
+            ActionPicker.chooseAction(activity, ActionPicker.Options(canCapture = allowCapture)) { pick ->
+                when (pick) {
+                    is ActionPick.Chosen -> {
+                        setThenSteps(listOf(Step(name = StepDescriber.defaultName(pick.action), action = pick.action)))
+                        render()
+                        askElseAction(condition)
+                    }
+                    ActionPick.CaptureTap -> {
+                        rule = ensureBranch(rule, condition)
+                        onChanged(rule, name)
+                        requestCapture(CaptureTarget.NewActions(Section.Then(0)))
+                    }
+                }
+            }
+        }
+
+        val title = if (isAbsent) "O que fazer quando o texto sumir?" else "O que fazer quando isso acontecer?"
+        BigDialogs.choices(activity, title, choices).also { d ->
+            d.setOnCancelListener { render() }
+        }.show()
+    }
+
+    private fun askElseAction(condition: Condition) {
+        BigDialogs.choices(
+            activity,
+            "E se o texto NÃO aparecer?",
+            listOf(
+                BigDialogs.Choice("Não fazer nada", "Segue a rotina normalmente (recomendado)") {
+                    mutate { it.copy(elseSteps = emptyList()) }
+                },
+                BigDialogs.Choice("Fazer outra coisa...", "Escolha uma ação para o \"senão\"") {
+                    render()
+                    ActionPicker.chooseAction(activity, ActionPicker.Options(canCapture = allowCapture)) { pick ->
+                        when (pick) {
+                            is ActionPick.Chosen -> {
+                                mutate {
+                                    it.copy(
+                                        elseSteps = listOf(
+                                            Step(name = StepDescriber.defaultName(pick.action), action = pick.action)
+                                        )
+                                    )
+                                }
+                            }
+                            ActionPick.CaptureTap -> {
+                                requestCapture(CaptureTarget.NewActions(Section.Else))
+                            }
+                        }
+                    }
+                }
+            )
+        ).also { d ->
+            d.setOnCancelListener { render() }
+        }.show()
+    }
+
+    private fun ensureBranch(current: Action.IfElse, condition: Condition): Action.IfElse {
+        if (current.branches.isNotEmpty()) return current
+        return current.copy(branches = listOf(Branch(condition, emptyList())))
+    }
+
+    private fun setThenSteps(steps: List<Step>) {
+        mutate { current ->
+            val branches = current.branches.toMutableList()
+            if (branches.isEmpty()) {
+                branches += Branch(Condition.TextAppear(StepDescriber.query("")), steps)
+            } else {
+                branches[0] = branches[0].copy(steps = steps)
+            }
+            current.copy(branches = branches)
+        }
     }
 
     // ---------------------------------------------------------------- render
@@ -95,14 +246,78 @@ class RuleEditorDialog(
     private fun render() {
         body.removeAllViews()
 
-        hint("As mudanças valem na hora. Para voltar atrás, use \"Desfazer\" no editor.")
+        val branch = rule.branches.firstOrNull()
+        val condition = branch?.condition
+        val thenSteps = branch?.steps.orEmpty()
+        val elseSteps = rule.elseSteps
+
+        hint("Toque em cada parte para mudar. As mudanças já ficam salvas no rascunho.")
+
+        // Condição
+        val condLabel = condition?.let { conditionPhrase(it) } ?: "Toque para definir"
+        body.addView(actionButton("Quando", condLabel) {
+            promptCondition(condition) { newCondition ->
+                mutate { current ->
+                    val branches = current.branches.toMutableList()
+                    if (branches.isEmpty()) {
+                        branches += Branch(newCondition, emptyList())
+                    } else {
+                        branches[0] = branches[0].copy(condition = newCondition)
+                    }
+                    current.copy(branches = branches)
+                }
+            }
+        })
+
+        // Então
+        val thenLabel = when {
+            thenSteps.isEmpty() -> "Toque para escolher (ex.: tocar no texto)"
+            thenSteps.size == 1 -> StepDescriber.describe(thenSteps.first())
+            else -> "${thenSteps.size} ações (toque para ver)"
+        }
+        body.addView(actionButton("Então, fazer", thenLabel) {
+            editBranchActions(Section.Then(0))
+        })
+
+        // Senão
+        val elseLabel = when {
+            elseSteps.isEmpty() -> "Não fazer nada"
+            elseSteps.size == 1 -> StepDescriber.describe(elseSteps.first())
+            else -> "${elseSteps.size} ações (toque para ver)"
+        }
+        body.addView(actionButton("Se não acontecer", elseLabel) {
+            editElse()
+        })
+
+        // Resumo em frase
+        body.addView(
+            TextView(activity).apply {
+                text = summaryText()
+                textSize = 15f
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+            }
+        )
+
+        // Avançado
+        body.addView(actionButton(if (advanced) "Ocultar opções avançadas" else "Opções avançadas", "Nome, tempo de espera, mais condições...") {
+            advanced = !advanced
+            render()
+        })
+
+        if (advanced) {
+            renderAdvanced()
+        }
+    }
+
+    private fun renderAdvanced() {
+        body.addView(sectionTitle("Opções avançadas"))
 
         // Nome
         body.addView(
-            actionButton("Nome: ${name?.takeIf { it.isNotBlank() } ?: defaultName(rule)}", null) {
+            actionButton("Nome da regra", name?.takeIf { it.isNotBlank() } ?: "(automático)") {
                 BigDialogs.promptText(
                     activity,
-                    "Nome da regra",
+                    "Nome da regra (opcional)",
                     "Ex.: Quando aparecer Aceitar",
                     name.orEmpty(),
                     allowEmpty = true
@@ -114,110 +329,146 @@ class RuleEditorDialog(
             }
         )
 
-        // Espera da condição
+        // Tempo de espera
         val waitLabel = if (rule.waitMs > 0) {
-            "Esperar até ${StepDescriber.describeAction(Action.Wait(rule.waitMs)).removePrefix("Esperar ")} pela condição"
+            "Esperar até ${formatSeconds(rule.waitMs)} pelo texto"
         } else {
-            "Olhar a condição na hora"
+            "Olhar na hora (sem esperar)"
         }
-        body.addView(actionButton(waitLabel, "Quanto tempo esperar antes de usar o \"senão\"") {
-            BigDialogs.promptNumber(
+        body.addView(actionButton("Tempo de espera", waitLabel) {
+            BigDialogs.choices(
                 activity,
-                "Esperar a condição por (segundos)",
-                "0 = olhar na hora",
-                rule.waitMs / 1000L
-            ) { seconds ->
-                mutate { it.copy(waitMs = (seconds * 1000L).coerceIn(0L, 10 * 60_000L)) }
-            }.show()
+                "Quanto esperar pelo texto?",
+                listOf(
+                    BigDialogs.Choice("Olhar na hora", "Se não estiver na tela, vai para o senão") {
+                        mutate { it.copy(waitMs = 0L) }
+                    },
+                    BigDialogs.Choice("Esperar até 15 segundos", "Bom para a maioria dos casos") {
+                        mutate { it.copy(waitMs = 15_000L) }
+                    },
+                    BigDialogs.Choice("Esperar até 30 segundos") {
+                        mutate { it.copy(waitMs = 30_000L) }
+                    },
+                    BigDialogs.Choice("Outro tempo...", "Digitar em segundos") {
+                        BigDialogs.promptNumber(
+                            activity,
+                            "Esperar por (segundos)",
+                            "Ex.: 10",
+                            (rule.waitMs / 1000L).coerceAtLeast(1L)
+                        ) { seconds ->
+                            mutate { it.copy(waitMs = (seconds * 1000L).coerceIn(0L, 10 * 60_000L)) }
+                        }.show()
+                    }
+                )
+            ).show()
         })
 
-        if (rule.branches.isEmpty()) {
-            body.addView(
-                actionButton("Adicionar condição", "Ex.: se aparecer \"Aceitar\" na tela") {
-                    promptCondition(null) { condition ->
-                        mutate { it.copy(branches = it.branches + Branch(condition, emptyList())) }
-                    }
-                }
-            )
-        } else {
+        // Condições extras
+        if (rule.branches.size > 1) {
+            body.addView(sectionTitle("Condições (avançado)"))
             rule.branches.forEachIndexed { index, branch ->
-                renderBranch(index, branch)
+                body.addView(actionButton(
+                    "Condição ${index + 1}",
+                    conditionPhrase(branch.condition) + " → ${branch.steps.size} ação(ões)"
+                ) { editCondition(index) })
             }
-            body.addView(actionButton("Adicionar outra condição", "Senão, se aparecer outro texto...") {
-                promptCondition(null) { condition ->
-                    mutate { it.copy(branches = it.branches + Branch(condition, emptyList())) }
-                }
+        }
+        body.addView(actionButton("Adicionar outra condição", "Senão, se aparecer outro texto...") {
+            promptCondition(null) { condition ->
+                mutate { it.copy(branches = it.branches + Branch(condition, emptyList())) }
+            }
+        })
+
+        if (rule.branches.size > 1) {
+            body.addView(actionButton("Remover uma condição...") {
+                chooseBranchToRemove()
             })
         }
-        renderElse()
 
-        if (rule.branches.isEmpty() && rule.elseSteps.isEmpty()) {
-            body.addView(
-                TextView(activity).apply {
-                    text = "Esta regra ainda não tem ações. Toque em \"Adicionar ação\"."
-                    textSize = 15f
-                    setPadding(0, dp(8), 0, dp(8))
+        // Ações detalhadas (quando há mais de 1)
+        if ((rule.branches.firstOrNull()?.steps?.size ?: 0) > 1 || rule.elseSteps.size > 1) {
+            hint("Para editar ações individuais, toque em \"Então, fazer\" ou \"Se não acontecer\".")
+        }
+    }
+
+    // ---------------------------------------------------------------- edição de ações
+
+    private fun editBranchActions(section: Section) {
+        val steps = stepsOf(section)
+        if (steps.isEmpty()) {
+            // Sem ações: oferece adicionar
+            ActionPicker.chooseAction(activity, ActionPicker.Options(canCapture = allowCapture)) { pick ->
+                when (pick) {
+                    is ActionPick.Chosen -> setSteps(section, listOf(Step(name = StepDescriber.defaultName(pick.action), action = pick.action)))
+                    ActionPick.CaptureTap -> requestCapture(CaptureTarget.NewActions(section))
                 }
-            )
+            }
+            return
         }
+        if (steps.size == 1 && !advanced) {
+            // Simples: uma ação -> menu direto de edição/troca
+            openActionMenu(section, steps.first(), 0, 1)
+            return
+        }
+        // Várias ações ou modo avançado: lista
+        showActionsList(section)
     }
 
-    private fun renderBranch(index: Int, branch: Branch) {
-        header(StepDescriber.describeCondition(branch.condition) ?: "Sempre")
-        if (branch.steps.isEmpty()) {
-            hint("Nenhuma ação neste ramo.")
+    private fun editElse() {
+        val steps = rule.elseSteps
+        val choices = mutableListOf<BigDialogs.Choice>()
+        choices += BigDialogs.Choice("Não fazer nada") {
+            mutate { it.copy(elseSteps = emptyList()) }
         }
-        branch.steps.forEachIndexed { position, step ->
-            addActionRow(Section.Then(index), step, position, branch.steps.size)
-        }
-        body.addView(
-            actionButton("Adicionar ação no \"se\"", null) {
-                addAction(Section.Then(index))
-            }
-        )
-        body.addView(
-            row(
-                smallButton("Editar condição") { editCondition(index) },
-                if (rule.branches.size > 1) {
-                    smallButton("Remover condição") { removeBranch(index) }
-                } else {
-                    null
+        choices += BigDialogs.Choice("Escolher uma ação...") {
+            ActionPicker.chooseAction(activity, ActionPicker.Options(canCapture = allowCapture)) { pick ->
+                when (pick) {
+                    is ActionPick.Chosen -> mutate {
+                        it.copy(elseSteps = listOf(Step(name = StepDescriber.defaultName(pick.action), action = pick.action)))
+                    }
+                    ActionPick.CaptureTap -> requestCapture(CaptureTarget.NewActions(Section.Else))
                 }
-            )
-        )
-    }
-
-    private fun renderElse() {
-        header("Senão (quando nenhuma condição acontecer)")
-        if (rule.elseSteps.isEmpty()) {
-            hint("Nenhuma ação no senão. É opcional.")
-        }
-        rule.elseSteps.forEachIndexed { position, step ->
-            addActionRow(Section.Else, step, position, rule.elseSteps.size)
-        }
-        body.addView(
-            actionButton("Adicionar ação no \"senão\"", null) {
-                addAction(Section.Else)
             }
-        )
-        if (rule.elseSteps.isNotEmpty()) {
-            body.addView(
-                row(smallButton("Limpar senão") { confirmClearElse() })
-            )
         }
-    }
-
-    private fun addActionRow(section: Section, step: Step, position: Int, total: Int) {
-        val title = "${position + 1}. ${ActionPicker.stepTitle(step)}"
-        val detail = StepDescriber.describe(step)
-        body.addView(
-            actionButton(title, detail) {
-                openActionMenu(section, step, position, total)
+        if (steps.isNotEmpty()) {
+            choices += BigDialogs.Choice("Ver/editar ações do senão (${steps.size})") {
+                showActionsList(Section.Else)
             }
-        )
+            choices += BigDialogs.Choice("Limpar o senão", "Remove as ações do senão") {
+                mutate { it.copy(elseSteps = emptyList()) }
+            }
+        }
+        BigDialogs.choices(activity, "Se o texto NÃO aparecer", choices).show()
     }
 
-    // ---------------------------------------------------------------- menu
+    private fun showActionsList(section: Section) {
+        val steps = stepsOf(section)
+        val title = when (section) {
+            is Section.Then -> "Ações do \"Então\""
+            Section.Else -> "Ações do \"Senão\""
+        }
+        val choices = mutableListOf<BigDialogs.Choice>()
+        steps.forEachIndexed { index, step ->
+            choices += BigDialogs.Choice("${index + 1}. ${ActionPicker.stepTitle(step)}", StepDescriber.describe(step)) {
+                openActionMenu(section, step, index, steps.size)
+            }
+        }
+        choices += BigDialogs.Choice("＋ Adicionar ação") {
+            ActionPicker.chooseAction(activity, ActionPicker.Options(canCapture = allowCapture)) { pick ->
+                when (pick) {
+                    is ActionPick.Chosen -> setSteps(section, StepTree.append(stepsOf(section), Step(name = StepDescriber.defaultName(pick.action), action = pick.action)))
+                    ActionPick.CaptureTap -> requestCapture(CaptureTarget.NewActions(section))
+                }
+            }
+        }
+        if (steps.isNotEmpty()) {
+            choices += BigDialogs.Choice("Limpar todas") {
+                setSteps(section, emptyList())
+                render()
+            }
+        }
+        BigDialogs.choices(activity, title, choices).show()
+    }
 
     private fun openActionMenu(section: Section, step: Step, position: Int, total: Int) {
         val steps = stepsOf(section)
@@ -244,27 +495,12 @@ class RuleEditorDialog(
 
                 StepEdit.Remove -> BigDialogs.confirm(
                     activity,
-                    "Excluir esta ação da regra?",
+                    "Remover esta ação?",
                     StepDescriber.describe(step),
-                    "Excluir"
+                    "Remover"
                 ) {
                     setSteps(section, steps.filterNot { it.id == step.id })
                 }.show()
-            }
-        }
-    }
-
-    private fun addAction(section: Section) {
-        ActionPicker.chooseAction(activity, ActionPicker.Options(canCapture = allowCapture)) { pick ->
-            when (pick) {
-                is ActionPick.Chosen -> {
-                    val step = Step(
-                        name = StepDescriber.defaultName(pick.action),
-                        action = pick.action
-                    )
-                    setSteps(section, StepTree.append(stepsOf(section), step))
-                }
-                ActionPick.CaptureTap -> requestCapture(CaptureTarget.NewActions(section))
             }
         }
     }
@@ -309,7 +545,30 @@ class RuleEditorDialog(
         }
     }
 
+    private fun chooseBranchToRemove() {
+        if (rule.branches.size <= 1) {
+            BigDialogs.toast(activity, "A regra precisa de pelo menos uma condição.")
+            return
+        }
+        val choices = rule.branches.mapIndexed { index, branch ->
+            BigDialogs.Choice("Remover condição ${index + 1}", conditionPhrase(branch.condition)) {
+                BigDialogs.confirm(
+                    activity,
+                    "Remover esta condição?",
+                    "Também remove as ${branch.steps.size} ação(ões) dela.",
+                    "Remover"
+                ) {
+                    mutate { it.copy(branches = it.branches.filterIndexed { i, _ -> i != index }) }
+                }.show()
+            }
+        }
+        BigDialogs.choices(activity, "Qual condição remover?", choices).show()
+    }
+
     private fun promptCondition(current: Condition?, onDone: (Condition) -> Unit) {
+        val absentNow = current is Condition.TextDisappear
+        val currentText = conditionText(current)
+
         val dialogView = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(4), dp(20), 0)
@@ -318,24 +577,21 @@ class RuleEditorDialog(
             text = "Aparecer na tela"
             textSize = 17f
             isAllCaps = false
+            minHeight = dp(52)
         }
         val disappear = Button(activity).apply {
             text = "Sumir da tela"
             textSize = 17f
             isAllCaps = false
+            minHeight = dp(52)
         }
         val input = android.widget.EditText(activity).apply {
-            hint = "Texto da condição (ex.: Aceitar)"
+            hint = "Texto (ex.: Aceitar)"
             textSize = 20f
             minHeight = dp(56)
-            val value = when (current) {
-                is Condition.TextAppear -> current.query.value
-                is Condition.TextDisappear -> current.query.value
-                else -> ""
-            }
-            setText(value)
+            setText(currentText)
         }
-        var absent = current is Condition.TextDisappear
+        var absent = absentNow
         val updateButtons = {
             appear.text = if (absent) "Aparecer na tela" else "✓ Aparecer na tela"
             disappear.text = if (absent) "✓ Sumir da tela" else "Sumir da tela"
@@ -345,23 +601,28 @@ class RuleEditorDialog(
         updateButtons()
 
         dialogView.addView(appear, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        dialogView.addView(disappear, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        dialogView.addView(disappear, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+        dialogView.addView(TextView(activity).apply {
+            text = "Qual texto?"
+            textSize = 16f
+            setPadding(0, dp(12), 0, dp(4))
+        })
         dialogView.addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle("Condição da regra")
+        val d = AlertDialog.Builder(activity)
+            .setTitle("Quando isso deve acontecer?")
             .setView(dialogView)
             .setPositiveButton("OK", null)
             .setNegativeButton("Cancelar", null)
             .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        d.setOnShowListener {
+            d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val text = input.text?.toString()?.trim().orEmpty()
                 if (text.isEmpty()) {
-                    input.error = "Digite o texto da condição"
+                    input.error = "Digite o texto"
                     return@setOnClickListener
                 }
-                dialog.dismiss()
+                d.dismiss()
                 val condition = if (absent) {
                     Condition.TextDisappear(StepDescriber.query(text))
                 } else {
@@ -370,34 +631,7 @@ class RuleEditorDialog(
                 onDone(condition)
             }
         }
-        dialog.show()
-    }
-
-    private fun removeBranch(index: Int) {
-        if (rule.branches.size <= 1) {
-            BigDialogs.toast(activity, "A regra precisa de pelo menos uma condição.")
-            return
-        }
-        val branch = rule.branches[index]
-        BigDialogs.confirm(
-            activity,
-            "Remover esta condição?",
-            "Também remove as ${branch.steps.size} ação(ões) dela.",
-            "Remover"
-        ) {
-            mutate { it.copy(branches = it.branches.filterIndexed { i, _ -> i != index }) }
-        }.show()
-    }
-
-    private fun confirmClearElse() {
-        BigDialogs.confirm(
-            activity,
-            "Limpar o senão?",
-            "Remove as ${rule.elseSteps.size} ação(ões) do senão.",
-            "Limpar"
-        ) {
-            mutate { it.copy(elseSteps = emptyList()) }
-        }.show()
+        d.show()
     }
 
     // ---------------------------------------------------------------- estado
@@ -415,8 +649,13 @@ class RuleEditorDialog(
     }
 
     private fun save() {
-        if (rule.branches.isEmpty() && rule.elseSteps.isEmpty()) {
-            BigDialogs.toast(activity, "Adicione ao menos uma ação dentro da regra.")
+        if (rule.branches.isEmpty()) {
+            BigDialogs.toast(activity, "Escolha quando a regra deve acontecer.")
+            return
+        }
+        val hasActions = rule.branches.any { it.steps.isNotEmpty() } || rule.elseSteps.isNotEmpty()
+        if (!hasActions) {
+            BigDialogs.toast(activity, "Escolha o que fazer quando acontecer.")
             return
         }
         val finalName = name?.takeIf { it.isNotBlank() } ?: defaultName(rule)
@@ -425,7 +664,7 @@ class RuleEditorDialog(
         onSave(rule, finalName)
     }
 
-    /** Fecha mantendo o que já foi aplicado na rotina (o editor tem "Desfazer"). */
+    /** Fecha mantendo o que já foi aplicado no rascunho (o editor tem "Desfazer"). */
     private fun close() {
         finished = true
         dialog.dismiss()
@@ -438,37 +677,75 @@ class RuleEditorDialog(
         onCaptureRequested(rule, name, target)
     }
 
-    // ---------------------------------------------------------------- views
+    // ---------------------------------------------------------------- helpers
 
     private fun defaultName(current: Action.IfElse): String =
-        if (current.branches.size <= 1) {
-            StepDescriber.describeRuleTitle(current)
-        } else {
-            "Regra (${current.branches.size} condições)"
+        StepDescriber.describeRuleTitle(current)
+
+    private fun conditionText(condition: Condition?): String = when (condition) {
+        is Condition.TextAppear -> condition.query.value
+        is Condition.TextDisappear -> condition.query.value
+        else -> ""
+    }
+
+    private fun conditionPhrase(condition: Condition): String = when (condition) {
+        is Condition.TextAppear -> "Aparecer o texto \"${condition.query.value}\""
+        is Condition.TextDisappear -> "Sumir o texto \"${condition.query.value}\""
+        is Condition.Delay -> "Esperar ${condition.ms / 1000}s"
+        Condition.None -> "Sempre"
+    }
+
+    private fun summaryText(): String {
+        val b = rule.branches.firstOrNull() ?: return "Regra ainda não configurada."
+        val cond = conditionPhrase(b.condition)
+        val thenText = when {
+            b.steps.isEmpty() -> "(nenhuma ação)"
+            b.steps.size == 1 -> StepDescriber.describe(b.steps.first())
+            else -> "${b.steps.size} ações"
+        }
+        val elseText = when {
+            rule.elseSteps.isEmpty() -> "Não fazer nada"
+            rule.elseSteps.size == 1 -> StepDescriber.describe(rule.elseSteps.first())
+            else -> "${rule.elseSteps.size} ações"
+        }
+        val extra = if (rule.branches.size > 1) "\n(+ ${rule.branches.size - 1} outra(s) condição(ões))" else ""
+        return "Quando: $cond\nEntão: $thenText\nSe não: $elseText$extra"
+    }
+
+    private fun isComplex(r: Action.IfElse): Boolean {
+        if (r.branches.size > 1) return true
+        if ((r.branches.firstOrNull()?.steps?.size ?: 0) > 1) return true
+        if (r.elseSteps.size > 1) return true
+        if (r.waitMs > 0) return true
+        val hasNested = (r.branches.flatMap { it.steps } + r.elseSteps).any { it.action is Action.IfElse }
+        return hasNested
+    }
+
+    private fun formatSeconds(ms: Long): String {
+        val s = ms / 1000.0
+        return if (ms % 1000L == 0L) "${ms / 1000} s" else String.format(java.util.Locale("pt", "BR"), "%.1f s", s)
+    }
+
+    private fun dp(value: Int): Int = BigDialogs.dp(activity, value)
+
+    // ---------------------------------------------------------------- views
+
+    private fun sectionTitle(text: String): TextView =
+        TextView(activity).apply {
+            this.text = text
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(14), 0, dp(4))
         }
 
-    private fun header(text: String) {
-        body.addView(
-            TextView(activity).apply {
-                this.text = text
-                textSize = 18f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setPadding(0, dp(14), 0, dp(4))
-            }
-        )
-    }
+    private fun hint(text: String): TextView =
+        TextView(activity).apply {
+            this.text = text
+            textSize = 15f
+            setPadding(dp(4), dp(2), dp(4), dp(8))
+        }.also { body.addView(it) }
 
-    private fun hint(text: String) {
-        body.addView(
-            TextView(activity).apply {
-                this.text = text
-                textSize = 15f
-                setPadding(dp(8), dp(2), 0, dp(4))
-            }
-        )
-    }
-
-    private fun actionButton(title: String, subtitle: String?, onClick: () -> Unit): Button =
+    private fun actionButton(title: String, subtitle: String? = null, onClick: () -> Unit): Button =
         Button(activity).apply {
             text = subtitle?.let { "$title\n$it" } ?: title
             textSize = 17f
@@ -477,36 +754,12 @@ class RuleEditorDialog(
             maxLines = 3
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             minHeight = dp(56)
-            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                bottomMargin = dp(4)
+                bottomMargin = dp(6)
             }
         }
-
-    private fun smallButton(text: String, onClick: () -> Unit): Button =
-        Button(activity).apply {
-            this.text = text
-            textSize = 15f
-            isAllCaps = false
-            minHeight = dp(44)
-            setOnClickListener { onClick() }
-            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-                marginEnd = dp(6)
-                bottomMargin = dp(8)
-            }
-        }
-
-    private fun row(vararg views: Button?): LinearLayout =
-        LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.START
-            views.filterNotNull().forEach {
-                addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            }
-        }
-
-    private fun dp(value: Int): Int = BigDialogs.dp(activity, value)
 }
 
 /** Ações de um ramo da regra. */

@@ -101,10 +101,6 @@ class MainActivity : AppCompatActivity() {
             openNewRoutine()
         }
 
-        findViewById<Button>(R.id.btnAdvancedOptions).setOnClickListener {
-            openNewRoutine(requireOverlay = false)
-        }
-
         findViewById<Button>(R.id.navHome).setOnClickListener {
             mainScroll.smoothScrollTo(0, 0)
         }
