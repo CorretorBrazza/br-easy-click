@@ -101,14 +101,25 @@ class MainActivity : AppCompatActivity() {
             openNewRoutine()
         }
 
+        val sectionMoreOptions = findViewById<View>(R.id.sectionMoreOptions)
+        val btnMoreOptions = findViewById<Button>(R.id.btnMoreOptions)
+        btnMoreOptions.setOnClickListener {
+            val show = sectionMoreOptions.visibility != View.VISIBLE
+            sectionMoreOptions.visibility = if (show) View.VISIBLE else View.GONE
+            btnMoreOptions.text = if (show) "Ocultar opções" else "Mais opções"
+            if (show) mainScroll.post { mainScroll.smoothScrollTo(0, btnMoreOptions.top) }
+        }
+
         findViewById<Button>(R.id.navHome).setOnClickListener {
             mainScroll.smoothScrollTo(0, 0)
         }
         findViewById<Button>(R.id.navMacros).setOnClickListener {
-            mainScroll.post { mainScroll.smoothScrollTo(0, macrosList.top) }
+            mainScroll.post { mainScroll.smoothScrollTo(0, findViewById<View>(R.id.macrosList).top) }
         }
         findViewById<Button>(R.id.navSettings).setOnClickListener {
-            startActivity(Intent(this, PermissionOnboardingActivity::class.java))
+            sectionMoreOptions.visibility = View.VISIBLE
+            btnMoreOptions.text = "Ocultar opções"
+            mainScroll.post { mainScroll.smoothScrollTo(0, btnMoreOptions.top) }
         }
         findViewById<Button>(R.id.navAbout).setOnClickListener {
             showAboutDialog()
@@ -163,7 +174,7 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnStartOverlay).setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "Conceda a permissão de sobreposição primeiro.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Libere a permissão do botão flutuante primeiro.", Toast.LENGTH_SHORT).show()
                 startActivity(Intent(this, PermissionOnboardingActivity::class.java))
                 return@setOnClickListener
             }
@@ -175,7 +186,7 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnClearLogs).setOnClickListener {
             LogStore.clear()
-            Toast.makeText(this, "Logs limpos.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Diagnóstico limpo.", Toast.LENGTH_SHORT).show()
         }
 
         rewardedAds = RewardedAdManager(this)
@@ -196,7 +207,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun openNewRoutine(requireOverlay: Boolean = true) {
         if (requireOverlay && !Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Conceda a permissão de sobreposição primeiro.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Libere a permissão do botão flutuante primeiro.", Toast.LENGTH_SHORT).show()
             startActivity(Intent(this, PermissionOnboardingActivity::class.java))
             return
         }
@@ -273,10 +284,10 @@ class MainActivity : AppCompatActivity() {
 
         val missing = buildList {
             if (!acc) add("Acessibilidade")
-            if (!overlay) add("Sobreposição")
+            if (!overlay) add("Botão flutuante")
         }
         statusPermissions.text = if (missing.isEmpty()) {
-            "Permissões: tudo pronto ✔"
+            "Permissões: tudo pronto ✓"
         } else {
             "Falta liberar: ${missing.joinToString(" e ")}"
         }
@@ -286,7 +297,7 @@ class MainActivity : AppCompatActivity() {
         val plan = container.effectivePlan()
         val remaining = container.dailyCounter.remainingToday(plan)
         val planLabel = if (plan == Plan.PAID) "PRO" else "Grátis"
-        statusMacros.text = "Plano: $planLabel • ${macros.size} rotina(s) • $remaining execuções hoje"
+        statusMacros.text = "Plano: $planLabel · ${macros.size} rotina(s) · $remaining execuções hoje"
 
         renderDraftCard()
         renderMacros(macros, selected)
@@ -329,20 +340,18 @@ class MainActivity : AppCompatActivity() {
             val editingDraft = container.draftStore.draft()
             val editingThis = editingDraft?.id == macro.id
             val unsaved = editingThis && container.draftStore.isDirty()
-            item.findViewById<TextView>(R.id.txtMacroName).text = when {
-                unsaved -> "${macro.name}  ✏️ em edição (não salva)"
-                editingThis -> "${macro.name}  ✏️ em edição"
-                macro.id == selectedId -> "${macro.name}  ✓"
+            item.findViewById<TextView>(R.id.txtMacroTitle).text = when {
+                unsaved -> "${macro.name} (editando)"
+                editingThis -> macro.name
+                macro.id == selectedId -> "✓ ${macro.name}"
                 else -> macro.name
             }
 
             val actions = StepTree.flattenSteps(macro.steps).count { it.enabled }
-            item.findViewById<TextView>(R.id.txtMacroInfo).text =
-                "${Apps.label(pm, macro.targetPackage)} • $actions ação(ões) • ${if (macro.enabled) "Ativa" else "Desativada"}"
-
-            item.findViewById<TextView>(R.id.txtMacroTrigger).text =
-                "Início: ${StepDescriber.triggerLabel(macro.startTrigger)} • ${StepDescriber.repeatLabel(macro.repeat)}"
-
+            val status = if (macro.enabled) "Ativa" else "Pausada"
+            item.findViewById<TextView>(R.id.txtMacroSubtitle).text =
+                "${Apps.label(pm, macro.targetPackage)} · $actions ação(ões) · $status\n" +
+                "Início: ${StepDescriber.triggerLabel(macro.startTrigger)} · ${StepDescriber.repeatLabel(macro.repeat)}"
             Apps.icon(pm, macro.targetPackage)?.let {
                 item.findViewById<ImageView>(R.id.imgMacroApp).setImageDrawable(it)
             }

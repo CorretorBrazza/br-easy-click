@@ -64,6 +64,7 @@ class OverlayService : Service() {
     private var panelView: View? = null
     private var playStopButton: ImageButton? = null
     private var panelTitle: TextView? = null
+    private var playStopLabel: TextView? = null
 
     /** Marcadores de tela: cada um aponta para um Step do rascunho compartilhado. */
     private val markers = mutableListOf<Marker>()
@@ -215,6 +216,7 @@ class OverlayService : Service() {
 
         panelView = view
         playStopButton = playStop
+        playStopLabel = view.findViewById(R.id.txtPlayStopLabel)
         panelTitle = view.findViewById<TextView>(R.id.txtPanelTitle).apply {
             setOnClickListener { showSpeedDialog() }
         }
@@ -1209,6 +1211,7 @@ class OverlayService : Service() {
             else -> android.R.drawable.ic_media_play
         }
         playStopButton?.setImageResource(icon)
+        playStopLabel?.text = if (state is RunState.Running || state is RunState.Armed) "Parar" else "Iniciar"
     }
 
     private fun stopEverything() {

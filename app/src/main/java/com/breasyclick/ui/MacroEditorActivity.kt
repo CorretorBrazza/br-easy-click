@@ -97,7 +97,7 @@ class MacroEditorActivity : AppCompatActivity() {
         triggerSpinner.adapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_dropdown_item,
-            arrayOf("Quando eu apertar ▶", "Quando aparecer um texto")
+            arrayOf("Quando eu apertar Iniciar", "Quando aparecer um texto")
         )
         intervalButton.setOnClickListener { showIntervalDialog() }
         repeatButton.setOnClickListener { showRepeatDialog() }
@@ -188,8 +188,8 @@ class MacroEditorActivity : AppCompatActivity() {
             packageInput.setText(draft.targetPackage)
             packageInput.setSelection(packageInput.text.length)
         }
-        intervalButton.text = "Velocidade: ${intervalLabel(draft.intervalMs)} entre toques"
-        repeatButton.text = "Repetição: ${StepDescriber.repeatLabel(draft.repeat)}"
+        intervalButton.text = "Tempo entre ações: ${intervalLabel(draft.intervalMs)}"
+        repeatButton.text = "Repetir: ${StepDescriber.repeatLabel(draft.repeat)}"
         val wantedPosition = if (draft.startTrigger is Trigger.OnTextAppear) 1 else 0
         if (triggerSpinner.selectedItemPosition != wantedPosition) {
             triggerSpinner.setSelection(wantedPosition)
@@ -574,13 +574,13 @@ class MacroEditorActivity : AppCompatActivity() {
         val choices = INTERVAL_VALUES.toList().zip(INTERVAL_LABELS.toList()) { ms, label ->
             BigDialogs.Choice(
                 title = if (ms == nearestInterval(current)) "✓ $label" else label,
-                subtitle = if (ms == 700L) "Bom para a maioria dos apps" else null
+                subtitle = if (ms == 700L) "Bom para a maioria dos casos" else null
             ) {
                 draftStore.setInterval(ms)
-                BigDialogs.toast(this, "Velocidade: ${intervalLabel(ms)} entre toques")
+                BigDialogs.toast(this, "Tempo entre ações: ${intervalLabel(ms)}")
             }
         }
-        BigDialogs.choices(this, "Tempo entre toques", choices).show()
+        BigDialogs.choices(this, "Tempo entre ações", choices).show()
     }
 
     private fun nearestInterval(ms: Long): Long =

@@ -1,57 +1,57 @@
 <resources>
     <string name="app_name">BR Easy Click</string>
     <string name="title_permissions">Permissões</string>
-    <string name="title_macro_editor">Editor de rotina</string>
-    <string name="btn_new_macro">Nova rotina</string>
+    <string name="title_macro_editor">Editar rotina</string>
+    <string name="btn_new_macro">+ Nova rotina</string>
     <string name="btn_save">Salvar rotina</string>
-    <string name="btn_add_step">Adicionar ação</string>
-    <string name="btn_capture_point">Capturar ponto</string>
-    <string name="btn_pick_app">Escolher aplicativo</string>
+    <string name="btn_add_step">+ Adicionar ação</string>
+    <string name="btn_capture_point">Marcar ponto</string>
+    <string name="btn_pick_app">Escolher</string>
     <string name="label_target_app">Aplicativo escolhido</string>
     <string name="label_macro_name">Nome da rotina</string>
-    <string name="label_no_macros">Nenhuma rotina ainda. Toque em "Nova rotina".</string>
-    <string name="label_debug_paid">Modo debug: plano PAID</string>
-    <string name="msg_select_macro">Selecione uma macro.</string>
-    <string name="accessibility_service_description">BR Easy Click usa o serviço de acessibilidade para executar macros criadas por você (cliques e leitura de texto na tela) em apps de produtividade. O app não coleta nem envia seus dados.</string>
+    <string name="label_no_macros">Nenhuma rotina ainda.\nToque em “Nova rotina” para começar.</string>
+    <string name="label_debug_paid">Modo teste: plano PRO</string>
+    <string name="msg_select_macro">Selecione uma rotina.</string>
+    <string name="accessibility_service_description">O BR Easy Click usa a acessibilidade para tocar na tela e ler textos das suas rotinas, do jeito que você configurar. Nada é coletado nem enviado.</string>
 
     <string name="perm_accessibility_title">Acessibilidade</string>
-    <string name="perm_accessibility_desc">Necessária para ler texto na tela e executar cliques das suas macros.</string>
-    <string name="perm_overlay_title">Sobrepor a outros apps</string>
-    <string name="perm_overlay_desc">Necessária para mostrar o painel flutuante e os marcadores de clique.</string>
+    <string name="perm_accessibility_desc">Permite tocar na tela e ler textos para executar suas rotinas.</string>
+    <string name="perm_overlay_title">Botão flutuante</string>
+    <string name="perm_overlay_desc">Mostra o botão flutuante por cima dos apps para gravar e executar.</string>
     <string name="perm_notifications_title">Notificações</string>
-    <string name="perm_notifications_desc">Usada para mostrar o controle da automação e avisos importantes.</string>
+    <string name="perm_notifications_desc">Mostra o controle da rotina enquanto ela está rodando.</string>
     <string name="perm_battery_title">Bateria (recomendado)</string>
-    <string name="perm_battery_desc">Evita que o sistema encerre a automação durante a execução.</string>
+    <string name="perm_battery_desc">Evita que o celular feche a rotina no meio.</string>
 
-    <string name="action_grant">Conceder</string>
+    <string name="action_grant">Liberar</string>
     <string name="action_open_settings">Abrir configurações</string>
     <string name="action_continue">Continuar</string>
-    <string name="status_granted">Concedido</string>
+    <string name="status_granted">Liberado</string>
     <string name="status_pending">Pendente</string>
 
-    <string name="overlay_start">Iniciar painel</string>
+    <string name="overlay_start">Abrir botão flutuante</string>
     <string name="overlay_stop">Parar</string>
-    <string name="overlay_play">Play</string>
+    <string name="overlay_play">Iniciar</string>
     <string name="overlay_pause">Pausar</string>
-    <string name="overlay_add_point">+ Ponto</string>
+    <string name="overlay_add_point">Marcar ponto</string>
     <string name="overlay_close">Fechar</string>
     <string name="overlay_waiting_text">Aguardando texto...</string>
-    <string name="overlay_running">Executando macro</string>
+    <string name="overlay_running">Executando rotina</string>
 
-    <string name="log_clear">Limpar logs</string>
-    <string name="log_privacy_notice">Os logs podem conter textos lidos da tela para depuração. Eles ficam apenas neste dispositivo.</string>
+    <string name="log_clear">Limpar diagnóstico</string>
+    <string name="log_privacy_notice">O diagnóstico fica só neste aparelho.</string>
 
-    <string name="onboarding_title">Configure as permissões</string>
-    <string name="onboarding_subtitle">O BR Easy Click precisa de algumas permissões para automatizar suas macros com segurança.</string>
+    <string name="onboarding_title">Configurar permissões</string>
+    <string name="onboarding_subtitle">O BR Easy Click precisa de algumas permissões para funcionar.</string>
 
-    <string name="draft_card_title">RASCUNHO EM EDIÇÃO</string>
-    <string name="draft_continue">Continuar</string>
+    <string name="draft_card_title">ROTINA EM EDIÇÃO</string>
+    <string name="draft_continue">Continuar editando</string>
     <string name="draft_discard">Descartar</string>
 
     <string name="reward_title">Ganhar mais execuções</string>
-    <string name="reward_message">Você atingiu o limite diário. Assista a um vídeo para ganhar +5 execuções hoje.</string>
+    <string name="reward_message">Você atingiu o limite de hoje. Assista a um vídeo para ganhar +5 execuções.</string>
     <string name="reward_watch">Assistir vídeo</string>
     <string name="reward_not_now">Agora não</string>
     <string name="reward_granted">+5 execuções liberadas!</string>
-    <string name="reward_not_earned">O vídeo não foi assistido até o fim. Nenhuma execução extra foi liberada.</string>
+    <string name="reward_not_earned">O vídeo não foi concluído. Nenhuma execução extra foi liberada.</string>
 </resources>

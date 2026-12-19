@@ -4,13 +4,15 @@
     android:id="@+id/mainRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="#F7F8FA"
     android:orientation="vertical">
 
 <ScrollView
     android:id="@+id/mainScroll"
     android:layout_width="match_parent"
     android:layout_height="0dp"
-    android:layout_weight="1">
+    android:layout_weight="1"
+    android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -19,62 +21,69 @@
         android:padding="20dp">
 
         <TextView
-            android:id="@+id/title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/app_name"
-            android:textSize="26sp"
+            android:text="Minhas rotinas"
+            android:textColor="#1F1F1F"
+            android:textSize="28sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/subtitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="Monte uma rotina de toques e esperas para usar nos seus aplicativos."
-            android:textSize="14sp" />
+            android:layout_marginTop="4dp"
+            android:text="Toque em Executar para começar."
+            android:textColor="#5F6368"
+            android:textSize="16sp" />
 
         <TextView
             android:id="@+id/statusPermissions"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="Permissões: verificando..."
-            android:textSize="14sp" />
+            android:layout_marginTop="12dp"
+            android:background="#FFF8E1"
+            android:padding="12dp"
+            android:text="Verificando permissões..."
+            android:textColor="#5D4037"
+            android:textSize="16sp" />
 
         <TextView
             android:id="@+id/statusMacros"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Macros: 0"
-            android:textSize="14sp" />
+            android:textColor="#5F6368"
+            android:textSize="15sp" />
 
         <TextView
             android:id="@+id/statusEngine"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Engine: ocioso"
-            android:textSize="14sp"
-            android:visibility="gone" />
+            android:layout_marginTop="4dp"
+            android:textColor="#5F6368"
+            android:textSize="15sp" />
 
         <Switch
             android:id="@+id/switchDebugPaid"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
+            android:minHeight="48dp"
             android:text="@string/label_debug_paid"
+            android:textSize="15sp"
             android:visibility="gone" />
 
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardDraft"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="16dp"
             android:visibility="gone"
+            app:cardBackgroundColor="#E8F1FF"
             app:cardCornerRadius="16dp"
-            app:cardElevation="2dp">
+            app:cardElevation="0dp"
+            app:strokeColor="#1A73E8"
+            app:strokeWidth="1dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -86,45 +95,47 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/draft_card_title"
-                    android:textSize="12sp"
+                    android:textColor="#1A73E8"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/txtDraftTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:textSize="16sp"
+                    android:layout_marginTop="6dp"
+                    android:textColor="#1F1F1F"
+                    android:textSize="20sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/txtDraftInfo"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:textSize="13sp" />
+                    android:layout_marginTop="4dp"
+                    android:textColor="#5F6368"
+                    android:textSize="15sp" />
 
-                <LinearLayout
+                <Button
+                    android:id="@+id/btnDraftContinue"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:orientation="horizontal">
+                    android:layout_marginTop="12dp"
+                    android:minHeight="52dp"
+                    android:text="@string/draft_continue"
+                    android:textAllCaps="false"
+                    android:textSize="17sp" />
 
-                    <Button
-                        android:id="@+id/btnDraftContinue"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="@string/draft_continue" />
-
-                    <Button
-                        android:id="@+id/btnDraftDiscard"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_weight="1"
-                        android:text="@string/draft_discard" />
-                </LinearLayout>
+                <Button
+                    android:id="@+id/btnDraftDiscard"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/draft_discard"
+                    android:textAllCaps="false"
+                    android:textColor="#5F6368"
+                    android:textSize="16sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -132,81 +143,127 @@
             android:id="@+id/btnNewMacro"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:minHeight="56dp"
-            android:text="@string/btn_new_macro" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/btnExportJson"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Exportar JSON" />
-
-            <Button
-                android:id="@+id/btnImportJson"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:text="Importar JSON" />
-        </LinearLayout>
-
-        <Button
-            android:id="@+id/btnPermissions"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/title_permissions" />
-
-        <Button
-            android:id="@+id/btnStartOverlay"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/overlay_start" />
-
-        <Button
-            android:id="@+id/btnShowLogs"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Ver diagnóstico (últimos toques)" />
-
-        <Button
-            android:id="@+id/btnClearLogs"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/log_clear" />
+            android:layout_marginTop="20dp"
+            android:minHeight="60dp"
+            android:text="@string/btn_new_macro"
+            android:textAllCaps="false"
+            android:textSize="20sp" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="Minhas rotinas"
-            android:textStyle="bold"
-            android:textSize="18sp" />
+            android:layout_marginTop="28dp"
+            android:text="Suas rotinas"
+            android:textColor="#1F1F1F"
+            android:textSize="22sp"
+            android:textStyle="bold" />
 
         <LinearLayout
             android:id="@+id/macrosList"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="12dp"
             android:orientation="vertical" />
 
-        <TextView
+        <Button
+            android:id="@+id/btnMoreOptions"
+            style="?android:attr/borderlessButtonStyle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="@string/log_privacy_notice"
-            android:textSize="12sp" />
+            android:minHeight="48dp"
+            android:text="Mais opções"
+            android:textAllCaps="false"
+            android:textColor="#1A73E8"
+            android:textSize="17sp" />
+
+        <LinearLayout
+            android:id="@+id/sectionMoreOptions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <Button
+                android:id="@+id/btnPermissions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="52dp"
+            android:text="Configurar permissões"
+                android:textAllCaps="false"
+                android:textSize="17sp" />
+
+            <Button
+                android:id="@+id/btnStartOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="52dp"
+                android:text="@string/overlay_start"
+                android:textAllCaps="false"
+                android:textSize="17sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnExportJson"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minHeight="48dp"
+                    android:text="Fazer backup"
+                    android:textAllCaps="false"
+                    android:textSize="16sp" />
+
+                <Button
+                    android:id="@+id/btnImportJson"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minHeight="48dp"
+                    android:text="Restaurar backup"
+                    android:textAllCaps="false"
+                    android:textSize="16sp" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btnShowLogs"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:minHeight="48dp"
+            android:text="Ver diagnóstico"
+                android:textAllCaps="false"
+                android:textColor="#5F6368"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btnClearLogs"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/log_clear"
+                android:textAllCaps="false"
+                android:textColor="#5F6368"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/log_privacy_notice"
+                android:textColor="#5F6368"
+                android:textSize="14sp" />
+        </LinearLayout>
 
     </LinearLayout>
 </ScrollView>
@@ -215,7 +272,8 @@
     android:id="@+id/bottomNav"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="#1E1E1E"
+    android:background="#FFFFFF"
+    android:elevation="8dp"
     android:orientation="horizontal"
     android:padding="4dp">
 
@@ -225,9 +283,11 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:text="Home"
-        android:textColor="@android:color/white"
-        android:textSize="12sp" />
+        android:minHeight="52dp"
+            android:text="Início"
+        android:textAllCaps="false"
+        android:textColor="#1A73E8"
+        android:textSize="14sp" />
 
     <Button
         android:id="@+id/navMacros"
@@ -235,9 +295,11 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:text="Macros"
-        android:textColor="@android:color/white"
-        android:textSize="12sp" />
+        android:minHeight="52dp"
+        android:text="Rotinas"
+        android:textAllCaps="false"
+        android:textColor="#5F6368"
+        android:textSize="14sp" />
 
     <Button
         android:id="@+id/navSettings"
@@ -245,9 +307,11 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:text="Config."
-        android:textColor="@android:color/white"
-        android:textSize="12sp" />
+        android:minHeight="52dp"
+        android:text="Ajustes"
+        android:textAllCaps="false"
+        android:textColor="#5F6368"
+        android:textSize="14sp" />
 
     <Button
         android:id="@+id/navAbout"
@@ -255,8 +319,11 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
+        android:minHeight="52dp"
         android:text="Sobre"
-        android:textColor="@android:color/white"
-        android:textSize="12sp" />
+        android:textAllCaps="false"
+        android:textColor="#5F6368"
+        android:textSize="14sp" />
 </LinearLayout>
+
 </LinearLayout>
