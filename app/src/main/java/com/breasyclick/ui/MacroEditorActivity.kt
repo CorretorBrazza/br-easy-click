@@ -235,22 +235,36 @@ class MacroEditorActivity : AppCompatActivity() {
         val inflater = LayoutInflater.from(this)
         var topNumber = 0
 
-        rows.forEach { row ->
+        rows.forEachIndexed { rowIdx, row ->
             when (row) {
                 is StepTree.Row.Header -> {
-                    stepsContainer.addView(
-                        TextView(this).apply {
-                            text = row.label
-                            textSize = 16f
-                            setTypeface(typeface, Typeface.BOLD)
-                            setPadding(
-                                BigDialogs.dp(this@MacroEditorActivity, 8 + 16 * row.depth),
-                                BigDialogs.dp(this@MacroEditorActivity, 8),
-                                0,
-                                BigDialogs.dp(this@MacroEditorActivity, 4)
+                    val isElse = row.branchIndex == null
+                    val badge = TextView(this).apply {
+                        text = if (isElse) "✕ SENÃO" else "✓ ${row.label.uppercase()}"
+                        textSize = 11.5f
+                        setTypeface(typeface, Typeface.BOLD)
+                        setTextColor(
+                            androidx.core.content.ContextCompat.getColor(
+                                this@MacroEditorActivity,
+                                if (isElse) R.color.danger else R.color.success_text
                             )
-                        }
-                    )
+                        )
+                        setBackgroundResource(
+                            if (isElse) R.drawable.bg_banner_warning else R.drawable.bg_pill_green
+                        )
+                        val padH = BigDialogs.dp(this@MacroEditorActivity, 10)
+                        val padV = BigDialogs.dp(this@MacroEditorActivity, 4)
+                        setPadding(padH, padV, padH, padV)
+                    }
+                    val lp = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginStart = BigDialogs.dp(this@MacroEditorActivity, 14 * row.depth)
+                        topMargin = BigDialogs.dp(this@MacroEditorActivity, 6)
+                        bottomMargin = BigDialogs.dp(this@MacroEditorActivity, 4)
+                    }
+                    stepsContainer.addView(badge, lp)
                 }
 
                 is StepTree.Row.Action -> {
@@ -259,14 +273,27 @@ class MacroEditorActivity : AppCompatActivity() {
                     val indentPx = BigDialogs.dp(this, 16 * (row.path.depth - 1))
                     (item.layoutParams as? LinearLayout.LayoutParams)?.let {
                         it.marginStart = indentPx
+                        it.bottomMargin = BigDialogs.dp(this, if (row.path.depth > 1) 6 else 2)
                         item.layoutParams = it
+                    }
+
+                    val connector = item.findViewById<TextView>(R.id.txtFlowConnector)
+                    if (row.path.depth == 1 && topNumber > 0) {
+                        connector.visibility = View.VISIBLE
+                    }
+
+                    val (typeLabel, badgeBg, badgeColor) = stepTypeBadge(step.action)
+                    item.findViewById<TextView>(R.id.txtStepTypeBadge).apply {
+                        text = typeLabel
+                        setBackgroundResource(badgeBg)
+                        setTextColor(androidx.core.content.ContextCompat.getColor(this@MacroEditorActivity, badgeColor))
                     }
 
                     val title = if (row.path.depth == 1) {
                         topNumber += 1
-                        "$topNumber. ${ActionPicker.stepTitle(step)}"
+                        "Passo $topNumber · ${ActionPicker.stepTitle(step)}"
                     } else {
-                        "• ${ActionPicker.stepTitle(step)}"
+                        "↳ ${ActionPicker.stepTitle(step)}"
                     }
                     item.findViewById<TextView>(R.id.txtStepTitle).text = title
                     item.findViewById<TextView>(R.id.txtStepDetail).text = StepDescriber.describe(step)
@@ -294,6 +321,24 @@ class MacroEditorActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun stepTypeBadge(action: Action): Triple<String, Int, Int> = when (action) {
+        is Action.TapPoint -> Triple("TOQUE", R.drawable.bg_pill_blue, R.color.brand_primary_dark)
+        is Action.TapNode -> Triple("TEXTO", R.drawable.bg_pill_blue, R.color.brand_primary_dark)
+        is Action.Swipe -> Triple("DESLIZE", R.drawable.bg_pill_blue, R.color.brand_primary_dark)
+        is Action.Global -> Triple("BOTÃO", R.drawable.bg_pill_blue, R.color.brand_primary_dark)
+        is Action.Wait, is Action.WaitText -> Triple("ESPERA", R.drawable.bg_banner_warning, R.color.warning_text)
+        is Action.IfElse -> Triple("SE / SENÃO", R.drawable.bg_pill_green, R.color.success_text)
+        is Action.GetText -> Triple("LER TELA", R.drawable.bg_pill_green, R.color.success_text)
+        is Action.SetVariable -> Triple("VARIÁVEL", R.drawable.bg_pill_green, R.color.success_text)
+        is Action.GoToStep -> Triple("IR P/ PASSO", R.drawable.bg_banner_warning, R.color.warning_text)
+        Action.GoToStart -> Triple("INÍCIO ↺", R.drawable.bg_banner_warning, R.color.warning_text)
+        Action.Stop -> Triple("PARAR", R.drawable.bg_banner_warning, R.color.danger)
+        is Action.Notify -> Triple("ALERTA", R.drawable.bg_pill_blue, R.color.brand_primary_dark)
+        is Action.LaunchApp -> Triple("ABRIR APP", R.drawable.bg_pill_blue, R.color.brand_primary_dark)
+        is Action.HttpRequest -> Triple("WEBHOOK", R.drawable.bg_pill_green, R.color.success_text)
+        is Action.StartRoutine -> Triple("ROTINA", R.drawable.bg_pill_blue, R.color.brand_primary_dark)
     }
 
     private fun openStepMenu(path: StepTree.Path, step: Step) {
@@ -534,7 +579,10 @@ class MacroEditorActivity : AppCompatActivity() {
                 BigDialogs.Choice("Botão do celular", "Voltar, tela inicial ou notificações") {
                     ActionPicker.chooseGlobal(this) { addNewAction(it) }
                 },
-                BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do primeiro clique") {
+                BigDialogs.Choice("Ir para o passo...", "Pula direto para um passo (ex.: Passo 4)") {
+                    ActionPicker.promptGoToStep(this) { addNewAction(it) }
+                },
+                BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do passo 1") {
                     addNewAction(Action.GoToStart)
                 },
                 BigDialogs.Choice("Parar a rotina", "Termina tudo na hora") {

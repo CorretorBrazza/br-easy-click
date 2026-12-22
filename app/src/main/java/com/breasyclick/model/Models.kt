@@ -197,6 +197,11 @@ sealed class Action {
     @SerialName("go_start")
     data object GoToStart : Action()
 
+    /** Pula diretamente para um passo específico (índice 0-based). */
+    @Serializable
+    @SerialName("go_step")
+    data class GoToStep(val stepIndex: Int) : Action()
+
     /** Espera simples. Substitui a antiga Condition.Delay (que criava um toque fantasma). */
     @Serializable
     @SerialName("wait")

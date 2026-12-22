@@ -96,6 +96,78 @@ object PlusActionDialogs {
         addLabeled(activity, box, "Variáveis de destino (separadas por vírgula)", inputSaveTo)
         addLabeled(activity, box, "Salvar texto bruto em (opcional)", inputRaw)
 
+        val testResult = TextView(activity).apply {
+            textSize = 13f
+            visibility = View.GONE
+            setBackgroundResource(R.drawable.bg_input)
+            setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
+        }
+        val testBtn = android.widget.Button(activity).apply {
+            text = "Testar na tela atual"
+            isAllCaps = false
+            textSize = 13.5f
+            setTextColor(ContextCompat.getColor(activity, R.color.brand_primary))
+            setBackgroundResource(R.drawable.bg_choice_row)
+            setOnClickListener {
+                val bridge = com.breasyclick.service.BridgeRegistry.current
+                if (bridge == null || !com.breasyclick.service.BridgeRegistry.isConnected.value) {
+                    testResult.visibility = View.VISIBLE
+                    testResult.text = "Acessibilidade desligada. Ative para testar a leitura."
+                    testResult.setTextColor(ContextCompat.getColor(activity, R.color.warning_text))
+                    return@setOnClickListener
+                }
+                val q = inputQuery.text.toString().trim()
+                val pattern = inputRegex.text.toString().trim()
+                val candidates = if (q.isBlank()) {
+                    bridge.captureScreenTexts().filter { it.isNotBlank() }
+                } else {
+                    bridge.findNodes(TextQuery(q)).mapNotNull { it.text ?: it.contentDesc }
+                }
+                val varNames = inputSaveTo.text.toString().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                testResult.visibility = View.VISIBLE
+                if (candidates.isEmpty()) {
+                    testResult.text = "✕ Nenhum texto encontrado com esse filtro na tela atual."
+                    testResult.setTextColor(ContextCompat.getColor(activity, R.color.danger))
+                    return@setOnClickListener
+                }
+                if (pattern.isBlank()) {
+                    testResult.text = "✓ Encontrado: \"${candidates.first()}\"\nSerá salvo em {${varNames.firstOrNull() ?: "texto_bruto"}}."
+                    testResult.setTextColor(ContextCompat.getColor(activity, R.color.success_text))
+                    return@setOnClickListener
+                }
+                val re = runCatching { Regex(pattern) }.getOrNull()
+                if (re == null) {
+                    testResult.text = "✕ Regex inválido."
+                    testResult.setTextColor(ContextCompat.getColor(activity, R.color.danger))
+                    return@setOnClickListener
+                }
+                val hit = candidates.firstNotNullOfOrNull { txt -> re.find(txt)?.let { txt to it } }
+                if (hit == null) {
+                    testResult.text = "✕ Texto lido (${candidates.size}), mas o padrão regex não bateu.\nExemplo lido: \"${candidates.first()}\""
+                    testResult.setTextColor(ContextCompat.getColor(activity, R.color.warning_text))
+                } else {
+                    val (raw, m) = hit
+                    val groups = m.groupValues.drop(1)
+                    val mapped = if (varNames.isEmpty()) {
+                        "raw = \"$raw\""
+                    } else {
+                        varNames.mapIndexed { i, n -> "{$n} = \"${groups.getOrNull(i) ?: if (i == 0) m.value else ""}\"" }
+                            .joinToString("\n")
+                    }
+                    testResult.text = "✓ Leitura OK!\nTexto: \"$raw\"\n$mapped"
+                    testResult.setTextColor(ContextCompat.getColor(activity, R.color.success_text))
+                }
+            }
+        }
+        box.addView(
+            testBtn,
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(activity, 12) }
+        )
+        box.addView(
+            testResult,
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(activity, 8) }
+        )
+
         showForm(activity, "Ler texto da tela", box) {
             val vars = inputSaveTo.text.toString().split(",").map { it.trim() }.filter { it.isNotEmpty() }
             val rawVar = inputRaw.text.toString().trim().ifBlank { null }

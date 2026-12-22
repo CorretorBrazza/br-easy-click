@@ -151,6 +151,9 @@ object MacroValidator {
             }
 
             Action.Stop, Action.GoToStart -> Unit
+            is Action.GoToStep -> if (action.stepIndex < 0) {
+                return Result.Error("$label: passo de destino inválido")
+            }
         }
 
         val timeout = step.timeoutMs

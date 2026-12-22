@@ -214,12 +214,46 @@ class OverlayService : Service() {
             onTap = { stopEverything() }
         ))
 
+        val panelBody = view.findViewById<View>(R.id.panelBody)
+        val floatingBubble = view.findViewById<View>(R.id.floatingBubble)
+        val dragHeader = view.findViewById<View>(R.id.dragHeader)
+        val btnMinimize = view.findViewById<View>(R.id.btnMinimize)
+        val titleView = view.findViewById<TextView>(R.id.txtPanelTitle)
+
+        // Permite arrastar o painel de QUALQUER área (barra, fundo, alça ou botões)
+        val rootDrag = TapOrDragTouchListener(target = view, params = params, onTap = {})
+        view.setOnTouchListener(rootDrag)
+        panelBody.setOnTouchListener(rootDrag)
+        dragHeader.setOnTouchListener(rootDrag)
+
+        titleView.setOnTouchListener(TapOrDragTouchListener(
+            target = view,
+            params = params,
+            onTap = { showSpeedDialog() }
+        ))
+        btnMinimize.setOnTouchListener(TapOrDragTouchListener(
+            target = view,
+            params = params,
+            onTap = {
+                panelBody.visibility = View.GONE
+                floatingBubble.visibility = View.VISIBLE
+                runCatching { wm.updateViewLayout(view, params) }
+            }
+        ))
+        floatingBubble.setOnTouchListener(TapOrDragTouchListener(
+            target = view,
+            params = params,
+            onTap = {
+                floatingBubble.visibility = View.GONE
+                panelBody.visibility = View.VISIBLE
+                runCatching { wm.updateViewLayout(view, params) }
+            }
+        ))
+
         panelView = view
         playStopButton = playStop
         playStopLabel = view.findViewById(R.id.txtPlayStopLabel)
-        panelTitle = view.findViewById<TextView>(R.id.txtPanelTitle).apply {
-            setOnClickListener { showSpeedDialog() }
-        }
+        panelTitle = titleView
         wm.addView(view, params)
 
         updatePanelTitle()
@@ -242,11 +276,11 @@ class OverlayService : Service() {
         val draft = container.draftStore.draft()
         val speed = formatInterval(draft?.intervalMs ?: com.breasyclick.model.Macro.DEFAULT_INTERVAL_MS)
         title.text = when {
-            draft == null -> "Toque em + • $speed"
+            draft == null -> "⋮⋮ Toque em + • $speed"
             draft.name.isBlank() ->
-                "${com.breasyclick.util.StepTree.flattenSteps(draft.steps).size} ação(ões) • $speed"
+                "⋮⋮ ${com.breasyclick.util.StepTree.flattenSteps(draft.steps).size} ação(ões) • $speed"
             else ->
-                "${draft.name} • ${com.breasyclick.util.StepTree.flattenSteps(draft.steps).size} • $speed"
+                "⋮⋮ ${draft.name} • ${com.breasyclick.util.StepTree.flattenSteps(draft.steps).size} • $speed"
         }
     }
 
@@ -1429,8 +1463,10 @@ class OverlayService : Service() {
                     val dy = event.rawY - touchRawY
                     if (!dragging && abs(dx) + abs(dy) > dp(6)) dragging = true
                     if (dragging) {
-                        params.x = (startX + dx.toInt())
-                        params.y = (startY + dy.toInt())
+                        val maxX = (screenWidth() - target.width).coerceAtLeast(0)
+                        val maxY = (screenHeight() - target.height).coerceAtLeast(0)
+                        params.x = (startX + dx.toInt()).coerceIn(0, maxX)
+                        params.y = (startY + dy.toInt()).coerceIn(0, maxY)
                         runCatching { wm.updateViewLayout(target, params) }
                     }
                     return true

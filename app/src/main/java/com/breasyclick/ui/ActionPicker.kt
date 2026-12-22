@@ -83,7 +83,10 @@ object ActionPicker {
                 BigDialogs.Choice("Botão do celular", "Voltar, tela inicial ou notificações") {
                     chooseGlobal(activity) { onPick(ActionPick.Chosen(it)) }
                 },
-                BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do primeiro clique") {
+                BigDialogs.Choice("Ir para o passo...", "Pula direto para um passo escolhido") {
+                    promptGoToStep(activity) { onPick(ActionPick.Chosen(it)) }
+                },
+                BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do passo 1") {
                     onPick(ActionPick.Chosen(Action.GoToStart))
                 },
                 BigDialogs.Choice("Parar a rotina", "Termina tudo na hora") {
@@ -365,6 +368,15 @@ object ActionPicker {
                 }
             }
 
+            is Action.GoToStep -> choices += BigDialogs.Choice(
+                "Trocar passo de destino",
+                "Hoje: passo ${action.stepIndex + 1}"
+            ) {
+                promptGoToStep(activity) { updated ->
+                    onResult(StepEdit.Changed(step.copy(name = null, action = updated)))
+                }
+            }
+
             Action.Stop, Action.GoToStart -> Unit
         }
 
@@ -404,6 +416,22 @@ object ActionPicker {
         step.name?.takeIf { it.isNotBlank() } ?: StepDescriber.defaultName(step.action)
 
     // ------------------------------------------------------------- prompts
+
+    fun promptGoToStep(activity: Activity, onDone: (Action.GoToStep) -> Unit) {
+        val steps = (activity.application as? com.breasyclick.App)?.container?.draftStore?.draft()?.steps.orEmpty()
+        if (steps.isEmpty()) {
+            BigDialogs.promptNumber(activity, "Ir para qual passo?", "Número do passo (ex.: 1)", 1L) { num ->
+                onDone(Action.GoToStep((num.toInt() - 1).coerceAtLeast(0)))
+            }.show()
+            return
+        }
+        val choices = steps.mapIndexed { idx, s ->
+            BigDialogs.Choice("Passo ${idx + 1}: ${stepTitle(s)}", StepDescriber.describe(s)) {
+                onDone(Action.GoToStep(idx))
+            }
+        }
+        BigDialogs.choices(activity, "Ir para qual passo?", choices).show()
+    }
 
     fun promptTapNode(activity: Activity, onDone: (Action) -> Unit) {
         BigDialogs.promptText(activity, "Texto para tocar", "Ex.: Aceitar", "") { text ->

@@ -53,7 +53,7 @@ class GestureExecutor(private val screen: ScreenMetrics) {
             // Essas ações são tratadas pelo AutomationEngine.
             is Action.Wait, is Action.WaitText, is Action.GetText, is Action.SetVariable,
             is Action.LaunchApp, is Action.HttpRequest, is Action.Notify, is Action.StartRoutine,
-            Action.Stop, Action.GoToStart -> GestureResult.Success
+            Action.Stop, Action.GoToStart, is Action.GoToStep -> GestureResult.Success
         }
     }
 }

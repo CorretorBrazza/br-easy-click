@@ -136,6 +136,12 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, TemplatePickerActivity::class.java))
         }
         btnMonitorToggle.setOnClickListener { toggleMonitor() }
+        findViewById<Button>(R.id.btnTestScreenRead).setOnClickListener {
+            showScreenReadTester()
+        }
+        findViewById<Button>(R.id.btnViewVars).setOnClickListener {
+            showVariablesDialog()
+        }
 
         findViewById<Button>(R.id.btnPermissions).setOnClickListener {
             startActivity(Intent(this, PermissionOnboardingActivity::class.java))
@@ -418,6 +424,8 @@ class MainActivity : AppCompatActivity() {
         } else {
             "Parar monitor"
         }
+        val varCount = container.prefsStore.getAllVars().size
+        findViewById<Button>(R.id.btnViewVars).text = "Variáveis ($varCount)"
 
         renderDraftCard()
         renderMacros(macros, selected)
@@ -696,6 +704,104 @@ class MainActivity : AppCompatActivity() {
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico", text))
                 Toast.makeText(this, "Copiado.", Toast.LENGTH_SHORT).show()
             }
+            .show()
+    }
+
+    private fun showScreenReadTester() {
+        val bridge = com.breasyclick.service.BridgeRegistry.current
+        if (bridge == null || !com.breasyclick.service.BridgeRegistry.isConnected.value) {
+            BigDialogs.toast(this, "Ative a Acessibilidade do BR Easy Click primeiro para testar a leitura.")
+            return
+        }
+        val texts = bridge.captureScreenTexts()
+        val vars = container.prefsStore.getAllVars().toSortedMap()
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = BigDialogs.dp(this@MainActivity, 18)
+            setPadding(pad, BigDialogs.dp(this@MainActivity, 10), pad, BigDialogs.dp(this@MainActivity, 8))
+        }
+
+        val summary = TextView(this).apply {
+            text = if (texts.isNotEmpty()) {
+                "✓ Leitura funcionando! ${texts.size} texto(s) capturado(s) da tela agora."
+            } else {
+                "Nenhum texto capturado desta tela. Abra o aplicativo alvo e tente novamente."
+            }
+            textSize = 14.5f
+            setTextColor(
+                ContextCompat.getColor(
+                    this@MainActivity,
+                    if (texts.isNotEmpty()) R.color.success_text else R.color.warning_text
+                )
+            )
+            setBackgroundResource(
+                if (texts.isNotEmpty()) R.drawable.bg_pill_green else R.drawable.bg_banner_warning
+            )
+            setPadding(
+                BigDialogs.dp(this@MainActivity, 12),
+                BigDialogs.dp(this@MainActivity, 8),
+                BigDialogs.dp(this@MainActivity, 12),
+                BigDialogs.dp(this@MainActivity, 8)
+            )
+        }
+        box.addView(summary)
+
+        box.addView(TextView(this).apply {
+            text = "Variáveis salvas agora (${vars.size})"
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setPadding(0, BigDialogs.dp(this@MainActivity, 14), 0, BigDialogs.dp(this@MainActivity, 4))
+        })
+        box.addView(TextView(this).apply {
+            text = if (vars.isEmpty()) {
+                "(Nenhuma variável salva ainda — execute uma ação 'Ler texto da tela' ou 'Definir variável'.)"
+            } else {
+                vars.entries.joinToString("\n") { (k, v) -> "• {$k} = \"$v\"" }
+            }
+            textSize = 13.5f
+            typeface = Typeface.MONOSPACE
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setBackgroundResource(R.drawable.bg_input)
+            setPadding(
+                BigDialogs.dp(this@MainActivity, 12),
+                BigDialogs.dp(this@MainActivity, 10),
+                BigDialogs.dp(this@MainActivity, 12),
+                BigDialogs.dp(this@MainActivity, 10)
+            )
+        })
+
+        if (texts.isNotEmpty()) {
+            box.addView(TextView(this).apply {
+                text = "Textos lidos da tela (primeiros 20)"
+                textSize = 14f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                setPadding(0, BigDialogs.dp(this@MainActivity, 14), 0, BigDialogs.dp(this@MainActivity, 4))
+            })
+            val preview = texts.take(20).joinToString("\n") { "• $it" }
+            box.addView(TextView(this).apply {
+                text = preview
+                textSize = 13f
+                setTextIsSelectable(true)
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                setBackgroundResource(R.drawable.bg_input)
+                setPadding(
+                    BigDialogs.dp(this@MainActivity, 12),
+                    BigDialogs.dp(this@MainActivity, 10),
+                    BigDialogs.dp(this@MainActivity, 12),
+                    BigDialogs.dp(this@MainActivity, 10)
+                )
+            })
+        }
+
+        val scroll = ScrollView(this).apply { addView(box) }
+        AlertDialog.Builder(this)
+            .setTitle("Teste de leitura e variáveis")
+            .setView(scroll)
+            .setPositiveButton("OK", null)
+            .setNeutralButton("Editar variáveis") { _, _ -> showVariablesDialog() }
             .show()
     }
 

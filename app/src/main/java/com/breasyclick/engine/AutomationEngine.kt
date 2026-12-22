@@ -251,17 +251,29 @@ class AutomationEngine(
                     when (val o = runStep(macro, step, idx, iter, ctx, callStack)) {
                         StepOutcome.Ok, StepOutcome.Skip -> idx++
                         is StepOutcome.JumpTo -> {
-                            val maxJumps = (step.onFailure as? FailurePolicy.GotoStep)?.maxJumps ?: 20
+                            val maxJumps = (step.onFailure as? FailurePolicy.GotoStep)?.maxJumps ?: MAX_FLOW_JUMPS
                             if (o.targetIndex in macro.steps.indices && jumps < maxJumps) {
                                 jumps++
+                                LogStore.i("Decisão", "Pulando para o passo ${o.targetIndex + 1} (salto $jumps)")
                                 idx = o.targetIndex
                             } else {
+                                LogStore.w("Engine", "Salto inválido ou limite atingido (${o.targetIndex + 1}, saltos=$jumps)")
                                 _state.value = RunState.Error.Timeout(macro.id, idx)
                                 return
                             }
                         }
-                        // "Voltar ao início": encerra esta volta e começa outra.
-                        StepOutcome.Restart -> break
+                        // "Voltar ao início": volta para o passo 1 mesmo quando repetição = Uma vez.
+                        StepOutcome.Restart -> {
+                            if (jumps < MAX_FLOW_JUMPS) {
+                                jumps++
+                                LogStore.i("Decisão", "Voltando ao início da rotina (salto $jumps)")
+                                idx = 0
+                            } else {
+                                LogStore.w("Engine", "Limite de voltas ao início atingido ($MAX_FLOW_JUMPS)")
+                                _state.value = RunState.Completed(macro.id, iter)
+                                return
+                            }
+                        }
                         StepOutcome.StopMacro -> {
                             _state.value = RunState.Completed(macro.id, iter)
                             return
@@ -428,8 +440,7 @@ class AutomationEngine(
                     if (!currentCoroutineContext().isActive) return StepOutcome.Cancelled
                     when (val outcome = runStep(macro, bStep, bIdx, iter, ctx, callStack)) {
                         StepOutcome.Ok, StepOutcome.Skip -> Unit
-                        is StepOutcome.JumpTo -> Unit
-                        StepOutcome.Cancelled, StepOutcome.Restart, StepOutcome.StopMacro -> return outcome
+                        is StepOutcome.JumpTo, StepOutcome.Cancelled, StepOutcome.Restart, StepOutcome.StopMacro -> return outcome
                         is StepOutcome.StopWithError -> if (macro.stopOnError) return outcome
                     }
                 }
@@ -441,6 +452,11 @@ class AutomationEngine(
             Action.GoToStart -> {
                 _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.EXECUTING_ACTION, iter)
                 return StepOutcome.Restart
+            }
+
+            is Action.GoToStep -> {
+                _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.EXECUTING_ACTION, iter)
+                return StepOutcome.JumpTo(action.stepIndex)
             }
 
             Action.Stop -> {
@@ -491,21 +507,21 @@ class AutomationEngine(
 
         if (pattern == null) {
             val raw = candidates.first()
-            action.saveRawTo?.takeIf { it.isNotBlank() }?.let { ctx.set(it, raw, persist = false) }
+            action.saveRawTo?.takeIf { it.isNotBlank() }?.let { ctx.set(it, raw, persist = true) }
             val target = action.saveTo.firstOrNull() ?: return action.saveRawTo?.isNotBlank() == true
-            ctx.set(target, raw, persist = false)
+            ctx.set(target, raw, persist = true)
             return true
         }
 
         val re = runCatching { Regex(pattern) }.getOrNull() ?: return false
         for (text in candidates) {
             val m = re.find(text) ?: continue
-            action.saveRawTo?.takeIf { it.isNotBlank() }?.let { ctx.set(it, text, persist = false) }
+            action.saveRawTo?.takeIf { it.isNotBlank() }?.let { ctx.set(it, text, persist = true) }
             if (action.saveTo.isEmpty()) return true
             val groups = m.groupValues.drop(1) // capture groups
             for ((i, name) in action.saveTo.withIndex()) {
                 val value = groups.getOrNull(i) ?: if (i == 0) m.value else ""
-                ctx.set(name, value, persist = false)
+                ctx.set(name, value, persist = true)
             }
             return true
         }
@@ -662,6 +678,9 @@ class AutomationEngine(
 
         /** Intervalo de checagem da condição da regra "Se...". */
         const val IFELSE_POLL_MS = 250L
+
+        /** Proteção contra loop infinito acidental em "Ir para passo" / "Voltar ao início". */
+        const val MAX_FLOW_JUMPS = 100
 
         /** Tempo para o usuário abrir o app alvo antes de começar a rotina. */
         const val START_FOREGROUND_TIMEOUT_MS = 15_000L

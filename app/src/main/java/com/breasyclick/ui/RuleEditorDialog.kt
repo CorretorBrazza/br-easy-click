@@ -175,6 +175,18 @@ class RuleEditorDialog(
                 askElseAction(condition)
             }
         }
+        choices += BigDialogs.Choice("Ir para o passo...", "Pula direto para um passo (ex.: Passo 4)") {
+            ActionPicker.promptGoToStep(activity) { action ->
+                setThenSteps(listOf(Step(name = StepDescriber.defaultName(action), action = action)))
+                render()
+                askElseAction(condition)
+            }
+        }
+        choices += BigDialogs.Choice("Voltar ao início (Passo 1)", "Recomeça do começo da rotina") {
+            setThenSteps(listOf(Step(name = "Voltar ao início", action = Action.GoToStart)))
+            render()
+            askElseAction(condition)
+        }
         choices += BigDialogs.Choice("Outra ação...", "Esperar, deslizar, botão do celular...") {
             render()
             ActionPicker.chooseAction(activity, ActionPicker.Options(canCapture = allowCapture)) { pick ->
@@ -206,6 +218,29 @@ class RuleEditorDialog(
             listOf(
                 BigDialogs.Choice("Não fazer nada", "Segue a rotina normalmente (recomendado)") {
                     mutate { it.copy(elseSteps = emptyList()) }
+                },
+                BigDialogs.Choice("Voltar ao início (Passo 1)", "Volta para o primeiro passo da rotina") {
+                    mutate {
+                        it.copy(
+                            elseSteps = listOf(Step(name = "Voltar ao início", action = Action.GoToStart))
+                        )
+                    }
+                },
+                BigDialogs.Choice("Ir para o passo...", "Pula para outro passo (ex.: Passo 2)") {
+                    ActionPicker.promptGoToStep(activity) { action ->
+                        mutate {
+                            it.copy(
+                                elseSteps = listOf(Step(name = StepDescriber.defaultName(action), action = action))
+                            )
+                        }
+                    }
+                },
+                BigDialogs.Choice("Parar a rotina", "Encerra a rotina imediatamente") {
+                    mutate {
+                        it.copy(
+                            elseSteps = listOf(Step(name = "Parar a rotina", action = Action.Stop))
+                        )
+                    }
                 },
                 BigDialogs.Choice("Fazer outra coisa...", "Escolha uma ação para o \"senão\"") {
                     render()

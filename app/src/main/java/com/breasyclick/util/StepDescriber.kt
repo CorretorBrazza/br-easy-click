@@ -49,6 +49,7 @@ object StepDescriber {
         is Action.IfElse -> describeIfElse(action)
         Action.Stop -> "Parar a rotina"
         Action.GoToStart -> "Voltar ao início da rotina"
+        is Action.GoToStep -> "Ir para o passo ${action.stepIndex + 1}"
     }
 
     /**
@@ -75,6 +76,7 @@ object StepDescriber {
         is Action.IfElse -> "Quando acontecer algo"
         Action.Stop -> "Parar a rotina"
         Action.GoToStart -> "Voltar ao início"
+        is Action.GoToStep -> "Ir para o passo ${action.stepIndex + 1}"
     }
 
     /** Título resumido de uma regra para a lista de passos. */
