@@ -539,6 +539,36 @@ class MacroEditorActivity : AppCompatActivity() {
                 },
                 BigDialogs.Choice("Parar a rotina", "Termina tudo na hora") {
                     addNewAction(Action.Stop)
+                },
+                BigDialogs.Choice("Ações Plus (Variáveis, Apps, Webhook)", "Ler tela, variáveis, abrir app, notificar...") {
+                    showPlusActionsDialog()
+                }
+            )
+        ).show()
+    }
+
+    private fun showPlusActionsDialog() {
+        BigDialogs.choices(
+            this,
+            "Ações Plus",
+            listOf(
+                BigDialogs.Choice("Ler texto da tela", "Extrai texto/número (ex.: \"X de Y\") para variáveis") {
+                    PlusActionDialogs.promptGetText(this) { addNewAction(it) }
+                },
+                BigDialogs.Choice("Definir variável", "Guarda valor em memória ou persistente") {
+                    PlusActionDialogs.promptSetVariable(this) { addNewAction(it) }
+                },
+                BigDialogs.Choice("Abrir aplicativo", "Abre outro app no celular") {
+                    PlusActionDialogs.promptLaunchApp(this) { addNewAction(it) }
+                },
+                BigDialogs.Choice("Enviar notificação", "Alerta com {variavel} no texto") {
+                    PlusActionDialogs.promptNotify(this) { addNewAction(it) }
+                },
+                BigDialogs.Choice("Enviar Webhook (HTTP)", "POST/GET com JSON e {variavel}") {
+                    PlusActionDialogs.promptHttpRequest(this) { addNewAction(it) }
+                },
+                BigDialogs.Choice("Executar outra rotina", "Encadeia uma rotina salva") {
+                    PlusActionDialogs.promptStartRoutine(this) { addNewAction(it) }
                 }
             )
         ).show()

@@ -1,11 +1,37 @@
 <resources>
-    <color name="brand_primary">#1A73E8</color>
-    <color name="brand_primary_dark">#1558B0</color>
-    <color name="brand_secondary">#34A853</color>
+    <!-- Brand -->
+    <color name="brand_primary">#2563EB</color>
+    <color name="brand_primary_dark">#1D4ED8</color>
+    <color name="brand_primary_soft">#EFF6FF</color>
+    <color name="brand_primary_border">#BFDBFE</color>
+
+    <!-- Secondary / Semantic -->
+    <color name="brand_secondary">#10B981</color>
+    <color name="success_bg">#ECFDF5</color>
+    <color name="success_text">#047857</color>
+    <color name="warning_bg">#FFFBEB</color>
+    <color name="warning_border">#FDE68A</color>
+    <color name="warning_text">#92400E</color>
+    <color name="danger">#DC2626</color>
+    <color name="danger_soft">#FEF2F2</color>
+
+    <!-- Surfaces & Neutrals -->
+    <color name="surface_bg">#F3F4F6</color>
+    <color name="surface_card">#FFFFFF</color>
+    <color name="surface_subtle">#F9FAFB</color>
+    <color name="border_subtle">#E5E7EB</color>
+    <color name="text_primary">#111827</color>
+    <color name="text_secondary">#6B7280</color>
+    <color name="text_muted">#9CA3AF</color>
+
+    <!-- Common -->
     <color name="white">#FFFFFFFF</color>
     <color name="black">#FF000000</color>
-    <color name="overlay_bg">#CC1F1F1F</color>
-    <color name="marker_fill">#991A73E8</color>
-    <color name="marker_stroke">#FF1A73E8</color>
-    <color name="danger">#FFD93025</color>
+
+    <!-- Overlay -->
+    <color name="overlay_bg">#EB111827</color>
+    <color name="overlay_surface">#FF1F2937</color>
+    <color name="overlay_border">#33FFFFFF</color>
+    <color name="marker_fill">#CC2563EB</color>
+    <color name="marker_stroke">#FFFFFFFF</color>
 </resources>

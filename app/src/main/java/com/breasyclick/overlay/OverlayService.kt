@@ -268,7 +268,7 @@ class OverlayService : Service() {
             val mark = if (draft.intervalMs == ms) "✓ " else ""
             "$mark${formatInterval(ms)} entre toques"
         }.toTypedArray()
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val dialog = overlayDialogBuilder()
             .setTitle("Velocidade da rotina")
             .setItems(labels) { _, which ->
                 container.draftStore.setInterval(presets[which])
@@ -809,6 +809,26 @@ class OverlayService : Service() {
         container.screenMetrics.height().takeIf { it > 0 }
             ?: resources.displayMetrics.heightPixels.coerceAtLeast(1)
 
+    private fun overlayDialogBuilder(): AlertDialog.Builder =
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+
+    private fun overlayLabel(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(0xFFD1D5DB.toInt())
+        textSize = 13f
+        setPadding(0, dp(10), 0, dp(4))
+    }
+
+    private fun overlayInput(hint: String, initial: String): EditText = EditText(this).apply {
+        this.hint = hint
+        setText(initial)
+        setTextColor(0xFFFFFFFF.toInt())
+        setHintTextColor(0xFF9CA3AF.toInt())
+        textSize = 15f
+        setBackgroundResource(R.drawable.bg_overlay_input)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+    }
+
     private fun showMarkerOptionsDialog(marker: Marker) {
         val draft = container.draftStore.draft() ?: return
         val step = draft.steps.firstOrNull { it.id == marker.stepId } ?: return
@@ -823,50 +843,51 @@ class OverlayService : Service() {
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(8))
+            setPadding(dp(20), dp(8), dp(20), dp(8))
         }
         val note = TextView(this).apply {
-            text = "Intervalo entre toques (vale para a rotina toda). " +
-                "Abaixo de 300 ms alguns apps ignoram o toque."
-            setTextColor(0xFFDDDDDD.toInt())
+            text = "Tempo entre toques (vale para toda a rotina). Abaixo de 300 ms alguns apps ignoram."
+            setTextColor(0xFFD1D5DB.toInt())
             textSize = 13f
         }
-        val delayInput = EditText(this).apply {
-            hint = "Tempo entre toques (ms)"
-            setText(currentDelay.toString())
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFFAAAAAA.toInt())
+        val delayInput = overlayInput("Ex.: 700", currentDelay.toString()).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
         val presets = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(4))
         }
         listOf(300L to "0,3s", 500L to "0,5s", 1000L to "1s", 2000L to "2s").forEach { (ms, label) ->
             presets.addView(
                 Button(this).apply {
                     text = label
                     isAllCaps = false
-                    textSize = 13f
+                    textSize = 12.5f
+                    setTextColor(0xFFFFFFFF.toInt())
+                    setBackgroundResource(R.drawable.bg_overlay_input)
                     setOnClickListener { delayInput.setText(ms.toString()) }
                 },
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                    marginEnd = dp(4)
+                }
             )
         }
-        val durInput = EditText(this).apply {
-            hint = if (isSwipe) "Duração do deslize (ms)" else "Duração do toque (ms)"
-            setText(currentDuration.toString())
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFFAAAAAA.toInt())
+        val durInput = overlayInput(
+            if (isSwipe) "Ex.: 400" else "Ex.: 50",
+            currentDuration.toString()
+        ).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
         layout.addView(note)
+        layout.addView(overlayLabel("Intervalo entre toques (ms)"))
         layout.addView(delayInput)
         layout.addView(presets)
+        layout.addView(overlayLabel(if (isSwipe) "Duração do deslize (ms)" else "Duração do toque (ms)"))
         layout.addView(durInput)
 
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Ponto ${marker.view.text}")
-            .setView(layout)
+        val dialog = overlayDialogBuilder()
+            .setTitle("Opções do ponto ${marker.view.text}")
+            .setView(android.widget.ScrollView(this).apply { addView(layout) })
             .setPositiveButton("Salvar") { _, _ ->
                 val delay = delayInput.text.toString().toLongOrNull() ?: currentDelay
                 val duration = durInput.text.toString().toLongOrNull()?.coerceAtLeast(50L) ?: currentDuration
@@ -888,6 +909,7 @@ class OverlayService : Service() {
                 container.draftStore.remove(step.id)
                 toast("Ponto removido")
             }
+            .setNeutralButton("Fechar", null)
             .create()
         dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         dialog.show()
@@ -904,7 +926,7 @@ class OverlayService : Service() {
         val names = list.map {
             "${it.name} (${com.breasyclick.util.StepTree.flattenSteps(it.steps).size} ações)"
         }.toTypedArray()
-        val dialog = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val dialog = overlayDialogBuilder()
             .setTitle("Executar rotina salva")
             .setItems(names) { _, which ->
                 val macro = list[which]
@@ -924,19 +946,42 @@ class OverlayService : Service() {
             return
         }
         val captured = bridge.captureScreenTexts()
-        val input = EditText(this).apply {
-            hint = "Digite ou escolha um texto da tela"
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFFAAAAAA.toInt())
-        }
+        val input = overlayInput("Digite ou toque em um texto abaixo", "")
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 8)
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            addView(overlayLabel("Texto para tocar"))
             addView(input)
         }
-        val builder = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Capturar texto para clicar")
-            .setView(layout)
+        lateinit var dialog: AlertDialog
+        if (captured.isNotEmpty()) {
+            layout.addView(overlayLabel("Textos encontrados na tela (${captured.size})"))
+            captured.take(25).forEach { itemText ->
+                val row = TextView(this).apply {
+                    text = itemText
+                    textSize = 14f
+                    setTextColor(0xFFF9FAFB.toInt())
+                    setBackgroundResource(R.drawable.bg_overlay_input)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    setOnClickListener {
+                        dialog.dismiss()
+                        addTextStep(itemText)
+                    }
+                }
+                layout.addView(
+                    row,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(6) }
+                )
+            }
+        } else {
+            layout.addView(overlayLabel("Nenhum texto encontrado agora; digite manualmente acima."))
+        }
+        dialog = overlayDialogBuilder()
+            .setTitle("Capturar texto para tocar")
+            .setView(android.widget.ScrollView(this).apply { addView(layout) })
             .setPositiveButton("Adicionar") { _, _ ->
                 val text = input.text.toString().trim()
                 if (text.isEmpty()) {
@@ -946,14 +991,7 @@ class OverlayService : Service() {
                 }
             }
             .setNegativeButton("Cancelar", null)
-        if (captured.isNotEmpty()) {
-            builder.setItems(captured.toTypedArray()) { _, which ->
-                addTextStep(captured[which])
-            }
-        } else {
-            toast("Nenhum texto capturado; digite manualmente")
-        }
-        val dialog = builder.create()
+            .create()
         dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         dialog.show()
     }
@@ -967,18 +1005,13 @@ class OverlayService : Service() {
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(8))
+            setPadding(dp(20), dp(8), dp(20), dp(8))
         }
         val defaultName = draft.name.ifBlank { "Rotina ${container.macroRepository.all().size + 1}" }
-        val nameInput = EditText(this).apply {
-            hint = "Nome da rotina"
-            setText(defaultName)
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFFAAAAAA.toInt())
-        }
+        val nameInput = overlayInput("Nome da rotina", defaultName)
         val group = RadioGroup(this)
-        val rbManual = RadioButton(this).apply { text = "Manual (Play)"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId() }
-        val rbText = RadioButton(this).apply { text = "Quando aparecer texto"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId() }
+        val rbManual = RadioButton(this).apply { text = "Manual (ao apertar Iniciar)"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId() }
+        val rbText = RadioButton(this).apply { text = "Quando aparecer um texto"; setTextColor(0xFFFFFFFF.toInt()); id = View.generateViewId() }
         group.addView(rbManual)
         group.addView(rbText)
 
@@ -987,6 +1020,7 @@ class OverlayService : Service() {
             text = "Repetição: ${StepDescriber.repeatLabel(repeatPolicy)}"
             setTextColor(0xFFFFFFFF.toInt())
             isAllCaps = false
+            setBackgroundResource(R.drawable.bg_overlay_input)
             setOnClickListener {
                 showRepeatPicker(repeatPolicy) { picked ->
                     repeatPolicy = picked
@@ -995,11 +1029,7 @@ class OverlayService : Service() {
             }
         }
 
-        val textInput = EditText(this).apply {
-            hint = "Texto gatilho (ex: Confirmar)"
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFFAAAAAA.toInt())
-        }
+        val textInput = overlayInput("Texto gatilho (ex.: Confirmar)", "")
 
         val trigger = draft.startTrigger
         when {
@@ -1012,14 +1042,17 @@ class OverlayService : Service() {
             textInput.visibility = if (checkedId == rbText.id) View.VISIBLE else View.GONE
         }
 
+        layout.addView(overlayLabel("Nome da rotina"))
         layout.addView(nameInput)
+        layout.addView(overlayLabel("Quando começar"))
         layout.addView(group)
         layout.addView(textInput)
-        layout.addView(repeatButton)
+        layout.addView(overlayLabel("Repetição"))
+        layout.addView(repeatButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
 
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val dialog = overlayDialogBuilder()
             .setTitle("Salvar rotina")
-            .setView(layout)
+            .setView(android.widget.ScrollView(this).apply { addView(layout) })
             .setPositiveButton("Salvar", null)
             .setNegativeButton("Cancelar", null)
             .create()
@@ -1058,7 +1091,7 @@ class OverlayService : Service() {
     /** Escolha da repetição no painel flutuante (os diálogos viram overlay). */
     private fun showRepeatPicker(current: RepeatPolicy, onPicked: (RepeatPolicy) -> Unit) {
         val options = arrayOf("Uma vez", "Várias vezes...", "Por um tempo...", "Repetir até parar")
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val dialog = overlayDialogBuilder()
             .setTitle("Repetição da rotina")
             .setItems(options) { _, which ->
                 when (which) {
@@ -1098,16 +1131,17 @@ class OverlayService : Service() {
         initial: Long,
         onOk: (Long) -> Unit
     ) {
-        val input = EditText(this).apply {
-            this.hint = hint
-            setText(initial.toString())
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFFAAAAAA.toInt())
+        val input = overlayInput(hint, initial.toString()).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+            addView(input)
+        }
+        val dialog = overlayDialogBuilder()
             .setTitle(title)
-            .setView(input)
+            .setView(box)
             .setPositiveButton("OK", null)
             .setNegativeButton("Cancelar", null)
             .create()
@@ -1207,8 +1241,8 @@ class OverlayService : Service() {
 
     private fun updatePlayIcon(state: RunState) {
         val icon = when (state) {
-            is RunState.Running, is RunState.Armed -> android.R.drawable.ic_media_pause
-            else -> android.R.drawable.ic_media_play
+            is RunState.Running, is RunState.Armed -> R.drawable.ic_ov_pause
+            else -> R.drawable.ic_ov_play
         }
         playStopButton?.setImageResource(icon)
         playStopLabel?.text = if (state is RunState.Running || state is RunState.Armed) "Parar" else "Iniciar"

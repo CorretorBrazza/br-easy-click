@@ -4,9 +4,11 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginBottom="12dp"
-    app:cardBackgroundColor="#FFFFFF"
-    app:cardCornerRadius="16dp"
-    app:cardElevation="2dp">
+    app:cardBackgroundColor="@color/surface_card"
+    app:cardCornerRadius="18dp"
+    app:cardElevation="0dp"
+    app:strokeColor="@color/border_subtle"
+    app:strokeWidth="1dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -22,15 +24,15 @@
 
             <ImageView
                 android:id="@+id/imgMacroApp"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
                 android:contentDescription="Ícone do aplicativo"
                 android:src="@mipmap/ic_launcher" />
 
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="14dp"
+                android:layout_marginStart="12dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
 
@@ -38,59 +40,62 @@
                     android:id="@+id/txtMacroTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:textColor="#1F1F1F"
-                    android:textSize="20sp"
+                    android:textColor="@color/text_primary"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/txtMacroSubtitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:textColor="#5F6368"
-                    android:textSize="15sp" />
+                    android:layout_marginTop="3dp"
+                    android:lineSpacingExtra="2dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
             </LinearLayout>
         </LinearLayout>
-
-        <Button
-            android:id="@+id/btnRunMacro"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:minHeight="52dp"
-            android:text="▶  Executar rotina"
-            android:textAllCaps="false"
-            android:textSize="18sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="14dp"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/btnEditMacro"
-                style="?android:attr/borderlessButtonStyle"
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnRunMacro"
+                style="@style/Widget.BREasyClick.PrimaryButton"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1.5"
+                android:minHeight="46dp"
+                android:text="▶ Executar"
+                android:textSize="14.5sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnEditMacro"
+                style="@style/Widget.BREasyClick.TonalButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="4dp"
                 android:layout_weight="1"
-                android:minHeight="48dp"
+                android:minHeight="46dp"
                 android:text="Editar"
-                android:textAllCaps="false"
-                android:textColor="#1A73E8"
-                android:textSize="16sp" />
+                android:textSize="14sp" />
 
             <Button
                 android:id="@+id/btnDeleteMacro"
                 style="?android:attr/borderlessButtonStyle"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:minHeight="48dp"
+                android:minWidth="0dp"
+                android:minHeight="46dp"
+                android:paddingHorizontal="10dp"
                 android:text="Excluir"
                 android:textAllCaps="false"
-                android:textColor="#D93025"
-                android:textSize="16sp" />
+                android:textColor="@color/danger"
+                android:textSize="13.5sp" />
         </LinearLayout>
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

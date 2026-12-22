@@ -1,21 +1,23 @@
 package com.breasyclick.ui
 
 import android.app.Activity
+import android.graphics.Typeface
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
+import com.breasyclick.R
 
 /**
- * Diálogos com botões grandes e texto legível (público 50+).
- * Substitui as cadeias de `AlertDialog.setItems` com fonte pequena.
+ * Diálogos modernos, legíveis e com alto contraste para o app.
  */
 object BigDialogs {
 
@@ -28,11 +30,13 @@ object BigDialogs {
     fun choices(activity: Activity, title: String, choices: List<Choice>): AlertDialog {
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(activity, 16), dp(activity, 8), dp(activity, 16), dp(activity, 8))
+            setPadding(dp(activity, 16), dp(activity, 12), dp(activity, 16), dp(activity, 8))
         }
 
-        // ScrollView permite listas longas (ex.: escolher app) sem estourar a tela.
-        val scroll = ScrollView(activity).apply { addView(container) }
+        val scroll = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = true
+            addView(container)
+        }
 
         val dialog = AlertDialog.Builder(activity)
             .setTitle(title)
@@ -41,24 +45,59 @@ object BigDialogs {
             .create()
 
         choices.forEach { choice ->
-            val button = Button(activity).apply {
-                text = listOfNotNull(choice.title, choice.subtitle).joinToString("\n")
-                textSize = 18f
-                isAllCaps = false
-                isSingleLine = false
-                maxLines = 2
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                minHeight = dp(activity, 60)
-                setPadding(dp(activity, 16), dp(activity, 8), dp(activity, 16), dp(activity, 8))
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = ContextCompat.getDrawable(activity, R.drawable.bg_choice_row)
+                isClickable = true
+                isFocusable = true
+                minimumHeight = dp(activity, 56)
+                setPadding(dp(activity, 16), dp(activity, 12), dp(activity, 14), dp(activity, 12))
                 setOnClickListener {
                     dialog.dismiss()
                     choice.action()
                 }
             }
+
+            val textCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+
+            val titleView = TextView(activity).apply {
+                text = choice.title
+                textSize = 15.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(ContextCompat.getColor(activity, R.color.text_primary))
+            }
+            textCol.addView(titleView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+            if (!choice.subtitle.isNullOrBlank()) {
+                val subView = TextView(activity).apply {
+                    text = choice.subtitle
+                    textSize = 13f
+                    setTextColor(ContextCompat.getColor(activity, R.color.text_secondary))
+                    setPadding(0, dp(activity, 2), 0, 0)
+                }
+                textCol.addView(subView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+
+            row.addView(
+                textCol,
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+            )
+
+            val chevron = TextView(activity).apply {
+                text = "›"
+                textSize = 22f
+                setTextColor(ContextCompat.getColor(activity, R.color.text_muted))
+                setPadding(dp(activity, 10), 0, 0, 0)
+            }
+            row.addView(chevron, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+
             container.addView(
-                button,
+                row,
                 LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                    bottomMargin = dp(activity, 6)
+                    bottomMargin = dp(activity, 8)
                 }
             )
         }
@@ -73,16 +112,12 @@ object BigDialogs {
         allowEmpty: Boolean = false,
         onOk: (String) -> Unit
     ): AlertDialog {
-        val input = EditText(activity).apply {
-            this.hint = hint
-            setText(initial)
-            textSize = 20f
-            minHeight = dp(activity, 56)
+        val input = styledInput(activity, hint, initial).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         }
         val wrapper = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(activity, 20), dp(activity, 4), dp(activity, 20), 0)
+            setPadding(dp(activity, 20), dp(activity, 10), dp(activity, 20), dp(activity, 4))
             addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
 
@@ -94,8 +129,6 @@ object BigDialogs {
             .create()
 
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).textSize = 17f
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).textSize = 17f
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val value = input.text?.toString()?.trim().orEmpty()
                 if (value.isEmpty() && !allowEmpty) {
@@ -116,16 +149,12 @@ object BigDialogs {
         initial: Long,
         onOk: (Long) -> Unit
     ): AlertDialog {
-        val input = EditText(activity).apply {
-            this.hint = hint
-            setText(initial.toString())
-            textSize = 20f
-            minHeight = dp(activity, 56)
+        val input = styledInput(activity, hint, initial.toString()).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
         }
         val wrapper = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(activity, 20), dp(activity, 4), dp(activity, 20), 0)
+            setPadding(dp(activity, 20), dp(activity, 10), dp(activity, 20), dp(activity, 4))
             addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
 
@@ -137,8 +166,6 @@ object BigDialogs {
             .create()
 
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).textSize = 17f
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).textSize = 17f
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val value = input.text?.toString()?.toLongOrNull()
                 if (value == null || value < 0) {
@@ -159,18 +186,25 @@ object BigDialogs {
         confirmLabel: String,
         onConfirm: () -> Unit
     ): AlertDialog {
-        val dialog = AlertDialog.Builder(activity)
+        return AlertDialog.Builder(activity)
             .setTitle(title)
             .setMessage(message)
             .setPositiveButton(confirmLabel) { _, _ -> onConfirm() }
             .setNegativeButton("Cancelar", null)
             .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).textSize = 17f
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).textSize = 17f
-        }
-        return dialog
     }
+
+    fun styledInput(activity: Activity, hint: String, initial: String): EditText =
+        EditText(activity).apply {
+            this.hint = hint
+            setText(initial)
+            textSize = 15.5f
+            setTextColor(ContextCompat.getColor(activity, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(activity, R.color.text_muted))
+            background = ContextCompat.getDrawable(activity, R.drawable.bg_input)
+            minHeight = dp(activity, 48)
+            setPadding(dp(activity, 14), dp(activity, 10), dp(activity, 14), dp(activity, 10))
+        }
 
     fun toast(activity: Activity, message: String) {
         Toast.makeText(activity, message, Toast.LENGTH_LONG).show()

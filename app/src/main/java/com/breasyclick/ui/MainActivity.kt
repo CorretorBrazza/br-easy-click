@@ -378,9 +378,23 @@ class MainActivity : AppCompatActivity() {
             if (!overlay) add("Botão flutuante")
         }
         statusPermissions.text = if (missing.isEmpty()) {
-            "Permissões: tudo pronto ✓"
+            "✓ Permissões configuradas e prontas"
         } else {
             "Falta liberar: ${missing.joinToString(" e ")}"
+        }
+        statusPermissions.setBackgroundResource(
+            if (missing.isEmpty()) R.drawable.bg_pill_green else R.drawable.bg_banner_warning
+        )
+        statusPermissions.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (missing.isEmpty()) R.color.success_text else R.color.warning_text
+            )
+        )
+        statusPermissions.setOnClickListener {
+            if (missing.isNotEmpty()) {
+                startActivity(Intent(this, PermissionOnboardingActivity::class.java))
+            }
         }
 
         val macros = container.macroRepository.all()
@@ -571,7 +585,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 engine.state.collect { state ->
-                    statusEngine.text = "Engine: ${renderState(state)}"
+                    statusEngine.text = renderState(state)
                     if (state is RunState.Completed || state is RunState.Stopped || state is RunState.Error) {
                         refreshStatus()
                     }
@@ -597,16 +611,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderState(state: RunState): String = when (state) {
-        RunState.Idle -> "ocioso"
-        is RunState.Armed -> "armada (${state.macroId.take(8)})"
-        is RunState.Running -> "executando passo ${state.stepIndex + 1} - ${state.phase}"
-        is RunState.Paused -> "pausada"
-        is RunState.Completed -> "concluída (${state.iterations} iterações)"
-        is RunState.Stopped -> "parada"
-        is RunState.Error.Timeout -> "timeout no passo ${state.stepIndex + 1}"
-        is RunState.Error.ServiceLost -> "serviço de acessibilidade desconectado"
-        is RunState.Error.GestureFailed -> "falha no gesto: ${state.reason}"
-        is RunState.Error.TargetNotForeground -> "app alvo não estava em primeiro plano"
+        RunState.Idle -> "Pronto"
+        is RunState.Armed -> "Aguardando"
+        is RunState.Running -> "Rodando #${state.stepIndex + 1}"
+        is RunState.Paused -> "Pausada"
+        is RunState.Completed -> "Concluída"
+        is RunState.Stopped -> "Parada"
+        is RunState.Error.Timeout -> "Timeout"
+        is RunState.Error.ServiceLost -> "Sem serviço"
+        is RunState.Error.GestureFailed -> "Erro"
+        is RunState.Error.TargetNotForeground -> "App fechado"
     }
 
     private fun isAccessibilityEnabled(): Boolean {

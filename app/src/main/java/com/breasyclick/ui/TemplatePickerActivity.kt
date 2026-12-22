@@ -91,12 +91,12 @@ class TemplatePickerActivity : AppCompatActivity() {
         for (entry in templates) {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(16, 16, 16, 16)
-                setBackgroundColor(0xFFF5F7FA.toInt())
+                setPadding(32, 28, 32, 24)
+                setBackgroundResource(R.drawable.bg_card_clean)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = 16 }
+                ).apply { bottomMargin = 20 }
             }
 
             val meta = entry.template?.metadata
