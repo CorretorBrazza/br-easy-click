@@ -88,6 +88,36 @@ object ActionPicker {
                 },
                 BigDialogs.Choice("Parar a rotina", "Termina tudo na hora") {
                     onPick(ActionPick.Chosen(Action.Stop))
+                },
+                BigDialogs.Choice("Ações Plus (Variáveis, Apps, Webhook)", "Ler tela, variáveis, abrir app, notificar...") {
+                    choosePlusActions(activity, onPick)
+                }
+            )
+        ).show()
+    }
+
+    private fun choosePlusActions(activity: Activity, onPick: (ActionPick) -> Unit) {
+        BigDialogs.choices(
+            activity,
+            "Ações Plus",
+            listOf(
+                BigDialogs.Choice("Ler texto da tela", "Extrai texto/número (ex.: \"X de Y\") para variáveis") {
+                    PlusActionDialogs.promptGetText(activity) { onPick(ActionPick.Chosen(it)) }
+                },
+                BigDialogs.Choice("Definir variável", "Guarda valor em memória ou persistente") {
+                    PlusActionDialogs.promptSetVariable(activity) { onPick(ActionPick.Chosen(it)) }
+                },
+                BigDialogs.Choice("Abrir aplicativo", "Abre outro app no celular") {
+                    PlusActionDialogs.promptLaunchApp(activity) { onPick(ActionPick.Chosen(it)) }
+                },
+                BigDialogs.Choice("Enviar notificação", "Alerta com {variavel} no texto") {
+                    PlusActionDialogs.promptNotify(activity) { onPick(ActionPick.Chosen(it)) }
+                },
+                BigDialogs.Choice("Enviar Webhook (HTTP)", "POST/GET com JSON e {variavel}") {
+                    PlusActionDialogs.promptHttpRequest(activity) { onPick(ActionPick.Chosen(it)) }
+                },
+                BigDialogs.Choice("Executar outra rotina", "Encadeia uma rotina salva") {
+                    PlusActionDialogs.promptStartRoutine(activity) { onPick(ActionPick.Chosen(it)) }
                 }
             )
         ).show()
@@ -281,10 +311,57 @@ object ActionPicker {
                 onResult(StepEdit.OpenRule)
             }
 
-            is Action.GetText, is Action.SetVariable, is Action.LaunchApp,
-            is Action.HttpRequest, is Action.Notify, is Action.StartRoutine -> {
-                choices += BigDialogs.Choice("Ação Plus", "Este tipo é configurado via template/JSON (Plus).") {
-                    Toast.makeText(activity, "Edite este passo pelo template/JSON.", Toast.LENGTH_SHORT).show()
+            is Action.GetText -> choices += BigDialogs.Choice(
+                "Editar leitura de tela",
+                StepDescriber.describeAction(action)
+            ) {
+                PlusActionDialogs.promptGetText(activity, action) { updated ->
+                    onResult(StepEdit.Changed(step.copy(name = null, action = updated)))
+                }
+            }
+
+            is Action.SetVariable -> choices += BigDialogs.Choice(
+                "Editar variável",
+                StepDescriber.describeAction(action)
+            ) {
+                PlusActionDialogs.promptSetVariable(activity, action) { updated ->
+                    onResult(StepEdit.Changed(step.copy(name = null, action = updated)))
+                }
+            }
+
+            is Action.LaunchApp -> choices += BigDialogs.Choice(
+                "Trocar aplicativo",
+                StepDescriber.describeAction(action)
+            ) {
+                PlusActionDialogs.promptLaunchApp(activity, action) { updated ->
+                    onResult(StepEdit.Changed(step.copy(name = null, action = updated)))
+                }
+            }
+
+            is Action.HttpRequest -> choices += BigDialogs.Choice(
+                "Editar Webhook (HTTP)",
+                StepDescriber.describeAction(action)
+            ) {
+                PlusActionDialogs.promptHttpRequest(activity, action) { updated ->
+                    onResult(StepEdit.Changed(step.copy(name = null, action = updated)))
+                }
+            }
+
+            is Action.Notify -> choices += BigDialogs.Choice(
+                "Editar notificação",
+                StepDescriber.describeAction(action)
+            ) {
+                PlusActionDialogs.promptNotify(activity, action) { updated ->
+                    onResult(StepEdit.Changed(step.copy(name = null, action = updated)))
+                }
+            }
+
+            is Action.StartRoutine -> choices += BigDialogs.Choice(
+                "Trocar rotina chamada",
+                StepDescriber.describeAction(action)
+            ) {
+                PlusActionDialogs.promptStartRoutine(activity, action) { updated ->
+                    onResult(StepEdit.Changed(step.copy(name = null, action = updated)))
                 }
             }
 

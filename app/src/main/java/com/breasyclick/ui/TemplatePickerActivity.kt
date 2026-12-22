@@ -134,15 +134,15 @@ class TemplatePickerActivity : AppCompatActivity() {
             val inputs = linkedMapOf<String, EditText>()
             for ((key, value) in settings) {
                 val label = TextView(this).apply {
-                    text = key
-                    textSize = 12f
-                    setTextColor(0xFF5F6368.toInt())
-                    setPadding(0, 8, 0, 0)
+                    text = friendlySettingLabel(key)
+                    textSize = 13f
+                    setTextColor(0xFF3C4043.toInt())
+                    setPadding(0, 10, 0, 0)
                 }
                 card.addView(label)
                 val input = EditText(this).apply {
                     setText(value)
-                    hint = key
+                    hint = friendlySettingLabel(key)
                     textSize = 14f
                 }
                 inputs[key] = input
@@ -297,5 +297,19 @@ class TemplatePickerActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancelar", null)
             .show()
+    }
+
+    private fun friendlySettingLabel(key: String): String = when (key) {
+        "interval_ms" -> "Intervalo de verificação (ms)"
+        "leads_limite" -> "Limite para alerta de Leads"
+        "rota_leads" -> "Nome da rota Leads"
+        "rota_bolsao" -> "Nome da rota Bolsão"
+        "titulo_leads" -> "Título da notificação (Leads)"
+        "titulo_bolsao" -> "Título da notificação (Bolsão)"
+        "texto_query" -> "Texto de filtro na tela (opcional)"
+        "texto_regex" -> "Padrão de leitura da tela (Regex)"
+        "webhook_url" -> "URL do Webhook (opcional)"
+        "webhook_token" -> "Token Bearer do Webhook (opcional)"
+        else -> key.replace('_', ' ').replaceFirstChar { it.uppercase() }
     }
 }

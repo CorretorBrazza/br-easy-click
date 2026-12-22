@@ -358,6 +358,15 @@ class AutomationEngine(
             is Action.GetText -> {
                 _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.EXECUTING_ACTION, iter)
                 val found = extractText(bridge, action, ctx)
+                LogStore.i(
+                    "Decisão",
+                    if (found) {
+                        val saved = action.saveTo.map { "$it=${ctx.get(it)}" }.joinToString(", ")
+                        "Leu tela → ${saved.ifBlank { action.saveRawTo?.let { "$it=${ctx.get(it)}" }.orEmpty() }}"
+                    } else {
+                        "Não encontrou texto/regex (${action.regex ?: action.query.value})"
+                    }
+                )
                 if (!found) return applyFailure(step, RunState.Error.Timeout(macro.id, idx))
                 _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.POST_DELAY, iter)
                 pauseBetweenActions(macro)
@@ -367,25 +376,31 @@ class AutomationEngine(
             is Action.SetVariable -> {
                 val value = if (action.valueFromVar) (ctx.get(action.value) ?: "") else ctx.interpolate(action.value)
                 ctx.set(action.name, value, persist = action.persist)
-                LogStore.d("Engine", "Var ${action.name} = $value (persist=${action.persist})")
+                LogStore.i("Decisão", "Variável {${action.name}} = \"$value\"${if (action.persist) " (salva)" else ""}")
                 return StepOutcome.Ok
             }
 
             is Action.LaunchApp -> {
                 val pkg = ctx.interpolate(action.packageName)
                 val ok = appLauncher(pkg)
+                LogStore.i("Decisão", if (ok) "Abriu app $pkg" else "Falha ao abrir app $pkg")
                 if (!ok) return applyFailure(step, RunState.Error.GestureFailed(macro.id, idx, "não foi possível abrir $pkg"))
                 return StepOutcome.Ok
             }
 
             is Action.HttpRequest -> {
                 val ok = performHttp(action, ctx)
+                val st = action.saveStatusTo?.let { ctx.get(it) } ?: "?"
+                LogStore.i("Decisão", "Webhook ${action.method} → HTTP $st (${if (ok) "OK" else "falhou"})")
                 if (!ok) return applyFailure(step, RunState.Error.GestureFailed(macro.id, idx, "falha HTTP"))
                 return StepOutcome.Ok
             }
 
             is Action.Notify -> {
-                notifier(ctx.interpolate(action.title), ctx.interpolate(action.message), action.importance)
+                val title = ctx.interpolate(action.title)
+                val msg = ctx.interpolate(action.message)
+                notifier(title, msg, action.importance)
+                LogStore.i("Decisão", "Notificação enviada: \"$title\" — $msg")
                 return StepOutcome.Ok
             }
 
@@ -398,6 +413,7 @@ class AutomationEngine(
                 }
                 val target = routineLookup(action.macroId)
                     ?: return applyFailure(step, RunState.Error.GestureFailed(macro.id, idx, "rotina não encontrada: ${action.macroId}"))
+                LogStore.i("Decisão", "Chamando rotina: \"${target.name}\"")
                 // Executa a rotina alvo inline (mesmo contexto de execução).
                 val result = runRoutineInline(macro, target, idx, iter, ctx, callStack)
                 if (result != StepOutcome.Ok) return result
@@ -406,7 +422,8 @@ class AutomationEngine(
 
             is Action.IfElse -> {
                 _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.WAITING_CONDITION, iter)
-                val branchSteps = selectIfElseBranch(bridge, action, ctx)
+                val (branchLabel, branchSteps) = selectIfElseBranch(bridge, action, ctx)
+                LogStore.i("Decisão", "Regra \"${step.name ?: "Se/Senão"}\" → $branchLabel (${branchSteps.size} ação(ões))")
                 for ((bIdx, bStep) in branchSteps.withIndex()) {
                     if (!currentCoroutineContext().isActive) return StepOutcome.Cancelled
                     when (val outcome = runStep(macro, bStep, bIdx, iter, ctx, callStack)) {
@@ -562,18 +579,22 @@ class AutomationEngine(
         bridge: AutomationBridge,
         ifElse: Action.IfElse,
         ctx: RunContext
-    ): List<Step> {
+    ): Pair<String, List<Step>> {
         val waitMs = ifElse.waitMs.coerceAtLeast(0L)
         val deadline = System.currentTimeMillis() + waitMs
         while (currentCoroutineContext().isActive) {
-            for (branch in ifElse.branches) {
-                if (branchMatches(bridge, branch, ctx)) return branch.steps
+            for ((index, branch) in ifElse.branches.withIndex()) {
+                if (branchMatches(bridge, branch, ctx)) {
+                    val label = com.breasyclick.util.StepDescriber.describeCondition(branch.condition)
+                        ?: "Condição ${index + 1}"
+                    return "VERDADEIRO ($label)" to branch.steps
+                }
             }
             val remaining = deadline - System.currentTimeMillis()
             if (remaining <= 0L) break
             delay(remaining.coerceAtMost(IFELSE_POLL_MS))
         }
-        return ifElse.elseSteps
+        return "SENÃO" to ifElse.elseSteps
     }
 
     private fun branchMatches(bridge: AutomationBridge, branch: Branch, ctx: RunContext): Boolean =

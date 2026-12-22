@@ -68,6 +68,7 @@ class LoginActivity : AppCompatActivity() {
             val e = email.text.toString().trim()
             val p = pass.text.toString()
             if (e.isBlank() || p.isBlank()) { toast("Informe e-mail e senha."); return@setOnClickListener }
+            if (p.length < 6) { toast("A senha precisa ter pelo menos 6 caracteres."); return@setOnClickListener }
             runAuth(status, "Criando conta...") {
                 auth.signUpWithPassword(e, p).map { session: AuthSession ->
                     if (session.isValid()) "Criando conta..."
@@ -127,9 +128,13 @@ class LoginActivity : AppCompatActivity() {
                     withContext(Dispatchers.IO) { container.entitlementStore.refresh() }
                     container.refreshPlan()
                     goMain()
+                } else {
+                    toast(message)
                 }
             }.onFailure {
-                status.text = "Erro: ${it.message}"
+                val errMsg = "Erro: ${it.message}"
+                status.text = errMsg
+                toast(errMsg)
             }
         }
     }

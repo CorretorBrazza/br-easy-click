@@ -629,33 +629,98 @@ class MainActivity : AppCompatActivity() {
      * descobrir se o toque foi enviado e para onde, quando um app não reage.
      */
     private fun showDiagnostics() {
-        val entries = LogStore.entries().takeLast(150)
+        AlertDialog.Builder(this)
+            .setTitle("Painel de Controle & Decisões")
+            .setItems(
+                arrayOf(
+                    "Decisões recentes (regras, variáveis, webhook)",
+                    "Variáveis salvas (ver, editar, zerar)",
+                    "Diagnóstico técnico (todos os toques)"
+                )
+            ) { _, which ->
+                when (which) {
+                    0 -> showLogViewer(onlyDecisions = true)
+                    1 -> showVariablesDialog()
+                    2 -> showLogViewer(onlyDecisions = false)
+                }
+            }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    private fun showLogViewer(onlyDecisions: Boolean) {
+        val entries = LogStore.entries()
+            .let { list -> if (onlyDecisions) list.filter { it.tag == "Decisão" } else list }
+            .takeLast(150)
         val formatter = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
         val text = if (entries.isEmpty()) {
-            "Nenhum registro ainda. Execute uma rotina e volte aqui."
+            if (onlyDecisions) {
+                "Nenhuma decisão registrada ainda. Execute uma rotina com leitura de tela, variáveis ou regras."
+            } else {
+                "Nenhum registro ainda. Execute uma rotina e volte aqui."
+            }
         } else {
             entries.joinToString("\n") { entry ->
-                "${formatter.format(Date(entry.ts))} [${entry.level}] ${entry.tag}: ${entry.msg}"
+                if (onlyDecisions) "${formatter.format(Date(entry.ts))} • ${entry.msg}"
+                else "${formatter.format(Date(entry.ts))} [${entry.level}] ${entry.tag}: ${entry.msg}"
             }
         }
         val body = TextView(this).apply {
             this.text = text
-            textSize = 12f
+            textSize = 13f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
             setPadding(24, 16, 24, 16)
         }
         val scroll = ScrollView(this).apply { addView(body) }
         AlertDialog.Builder(this)
-            .setTitle("Diagnóstico — últimos toques")
+            .setTitle(if (onlyDecisions) "Decisões recentes" else "Diagnóstico — últimos toques")
             .setView(scroll)
             .setPositiveButton("OK", null)
             .setNeutralButton("Copiar") { _, _ ->
                 val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico", text))
-                Toast.makeText(this, "Diagnóstico copiado.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Copiado.", Toast.LENGTH_SHORT).show()
             }
             .show()
+    }
+
+    private fun showVariablesDialog() {
+        val vars = container.prefsStore.getAllVars().toSortedMap()
+        val choices = mutableListOf<BigDialogs.Choice>()
+        vars.forEach { (k, v) ->
+            choices += BigDialogs.Choice("{$k} = \"$v\"", "Toque para editar ou apagar") {
+                AlertDialog.Builder(this)
+                    .setTitle("Variável {$k}")
+                    .setItems(arrayOf("Editar valor", "Apagar variável")) { _, which ->
+                        if (which == 0) {
+                            BigDialogs.promptText(this, "Novo valor para {$k}", "", v, allowEmpty = true) { nv ->
+                                container.prefsStore.setVar(k, nv)
+                                BigDialogs.toast(this, "Atualizado: {$k} = \"$nv\"")
+                                showVariablesDialog()
+                            }.show()
+                        } else {
+                            container.prefsStore.setVar(k, null)
+                            BigDialogs.toast(this, "Variável {$k} removida.")
+                            showVariablesDialog()
+                        }
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            }
+        }
+        choices += BigDialogs.Choice("＋ Nova variável", "Criar manualmente") {
+            PlusActionDialogs.promptSetVariable(this) { action ->
+                container.prefsStore.setVar(action.name, action.value)
+                BigDialogs.toast(this, "Criada: {${action.name}} = \"${action.value}\"")
+                showVariablesDialog()
+            }
+        }
+        BigDialogs.choices(
+            this,
+            if (vars.isEmpty()) "Variáveis (nenhuma salva ainda)" else "Variáveis (${vars.size})",
+            choices
+        ).show()
     }
 
     private fun showAboutDialog() {

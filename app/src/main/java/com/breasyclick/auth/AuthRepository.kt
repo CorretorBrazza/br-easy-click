@@ -56,8 +56,11 @@ class AuthRepository(private val store: SessionStore) {
         }.toString()
         val res = post("/auth/v1/signup", body, auth = false)
         val root = json.parseToJsonElement(res).jsonObject
-        val session = root["session"]?.let { parseSession(it.toString()) }
-            ?: AuthSession(user = parseUser(res))
+        val session = when {
+            root.containsKey("access_token") -> parseSession(res)
+            root["session"] != null -> parseSession(root["session"].toString())
+            else -> AuthSession(user = parseUser(res))
+        }
         if (session.isValid()) store.save(session)
         session
     }

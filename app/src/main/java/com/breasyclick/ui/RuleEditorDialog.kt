@@ -107,6 +107,14 @@ class RuleEditorDialog(
                 },
                 BigDialogs.Choice("Quando um texto sumir da tela", "Ex.: \"Carregando\" sumiu") {
                     askConditionText(absent = true)
+                },
+                BigDialogs.Choice("Comparar uma variável (Plus)", "Ex.: posicao_atual <= 3 ou != anterior") {
+                    PlusActionDialogs.promptCompare(activity) { condition ->
+                        rule = rule.copy(branches = listOf(Branch(condition, emptyList())))
+                        onChanged(rule, name)
+                        render()
+                        askThenAction(condition)
+                    }
                 }
             )
         ).also { d ->
@@ -566,6 +574,10 @@ class RuleEditorDialog(
     }
 
     private fun promptCondition(current: Condition?, onDone: (Condition) -> Unit) {
+        if (current is Condition.Compare) {
+            PlusActionDialogs.promptCompare(activity, current, onDone)
+            return
+        }
         val absentNow = current is Condition.TextDisappear
         val currentText = conditionText(current)
 
@@ -585,6 +597,12 @@ class RuleEditorDialog(
             isAllCaps = false
             minHeight = dp(52)
         }
+        val compareBtn = Button(activity).apply {
+            text = "Comparar variável (Plus)..."
+            textSize = 16f
+            isAllCaps = false
+            minHeight = dp(48)
+        }
         val input = android.widget.EditText(activity).apply {
             hint = "Texto (ex.: Aceitar)"
             textSize = 20f
@@ -602,6 +620,7 @@ class RuleEditorDialog(
 
         dialogView.addView(appear, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         dialogView.addView(disappear, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+        dialogView.addView(compareBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
         dialogView.addView(TextView(activity).apply {
             text = "Qual texto?"
             textSize = 16f
@@ -615,6 +634,10 @@ class RuleEditorDialog(
             .setPositiveButton("OK", null)
             .setNegativeButton("Cancelar", null)
             .create()
+        compareBtn.setOnClickListener {
+            d.dismiss()
+            PlusActionDialogs.promptCompare(activity, null, onDone)
+        }
         d.setOnShowListener {
             d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val text = input.text?.toString()?.trim().orEmpty()
