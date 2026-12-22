@@ -68,6 +68,8 @@ object MacroMigration {
                 ),
                 base
             )
+
+            is Condition.Compare -> listOf(base)
         }
     }
 

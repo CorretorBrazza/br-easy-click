@@ -116,6 +116,39 @@ object MacroValidator {
                 }
             }
 
+            is Action.GetText -> {
+                if (action.query.value.isBlank() && action.regex.isNullOrBlank()) {
+                    return Result.Error("$label: informe o texto ou regex para leitura")
+                }
+                if (action.saveTo.isEmpty() && action.saveRawTo.isNullOrBlank()) {
+                    return Result.Error("$label: escolha ao menos uma variável para salvar")
+                }
+            }
+
+            is Action.SetVariable -> {
+                if (action.name.isBlank()) return Result.Error("$label: nome da variável vazio")
+            }
+
+            is Action.LaunchApp -> {
+                if (action.packageName.isBlank()) return Result.Error("$label: pacote do app vazio")
+            }
+
+            is Action.HttpRequest -> {
+                if (action.url.isBlank()) return Result.Error("$label: URL vazia")
+                val m = action.method.uppercase()
+                if (m !in listOf("GET", "POST", "PUT", "PATCH", "DELETE")) {
+                    return Result.Error("$label: método HTTP inválido")
+                }
+            }
+
+            is Action.Notify -> {
+                if (action.title.isBlank()) return Result.Error("$label: título da notificação vazio")
+            }
+
+            is Action.StartRoutine -> {
+                if (action.macroId.isBlank()) return Result.Error("$label: rotina alvo não informada")
+            }
+
             Action.Stop, Action.GoToStart -> Unit
         }
 
@@ -141,6 +174,10 @@ object MacroValidator {
         } else null
         is Condition.TextAppear -> validateQuery(condition.query, label)
         is Condition.TextDisappear -> validateQuery(condition.query, label)
+        is Condition.Compare -> {
+            if (condition.left.isBlank()) Result.Error("$label: variável/valor da comparação vazio")
+            else null
+        }
     }
 
     private fun validateQuery(query: TextQuery, label: String): Result? =

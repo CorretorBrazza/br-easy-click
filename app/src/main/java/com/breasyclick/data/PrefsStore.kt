@@ -28,6 +28,7 @@ class PrefsStore(ctx: Context) {
     private val key = "macros_envelope"
     private val keySelectedMacroId = "selected_macro_id"
     private val keyDebugPaid = "debug_paid"
+    private val keyDebugPlus = "debug_plus"
     private val keyDraft = "draft_macro"
 
     fun loadMacros(): List<Macro> {
@@ -119,6 +120,13 @@ class PrefsStore(ctx: Context) {
         settingsPrefs.edit().putBoolean(keyDebugPaid, enabled).apply()
     }
 
+    fun isDebugPlus(): Boolean = BuildConfig.DEBUG && settingsPrefs.getBoolean(keyDebugPlus, false)
+
+    fun setDebugPlus(enabled: Boolean) {
+        if (!BuildConfig.DEBUG) return
+        settingsPrefs.edit().putBoolean(keyDebugPlus, enabled).apply()
+    }
+
     fun isLifetimePro(): Boolean = settingsPrefs.getBoolean("is_lifetime_pro", false)
 
     fun setLifetimePro(enabled: Boolean) {
@@ -159,5 +167,32 @@ class PrefsStore(ctx: Context) {
             }
         }
         return false to "Código inválido!"
+    }
+
+    // --- Variáveis (Plus / white-label) ---
+
+    fun getVar(name: String): String? = settingsPrefs.getString("var_$name", null)
+
+    fun setVar(name: String, value: String?) {
+        val e = settingsPrefs.edit()
+        if (value == null) e.remove("var_$name") else e.putString("var_$name", value)
+        e.apply()
+    }
+
+    fun getAllVars(prefix: String = "var_"): Map<String, String> {
+        val out = linkedMapOf<String, String>()
+        for ((k, v) in settingsPrefs.all) {
+            if (k.startsWith(prefix) && v is String) out[k.removePrefix(prefix)] = v
+        }
+        return out
+    }
+
+    /** Configurações aditivas genéricas (ex.: monitor ativo, templates importados). */
+    fun getRawSetting(key: String): String? = settingsPrefs.getString("raw_$key", null)
+
+    fun setRawSetting(key: String, value: String?) {
+        val e = settingsPrefs.edit()
+        if (value == null) e.remove("raw_$key") else e.putString("raw_$key", value)
+        e.apply()
     }
 }

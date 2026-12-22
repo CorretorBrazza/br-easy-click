@@ -682,9 +682,10 @@ class RuleEditorDialog(
     private fun defaultName(current: Action.IfElse): String =
         StepDescriber.describeRuleTitle(current)
 
-    private fun conditionText(condition: Condition?): String = when (condition) {
+        private fun conditionText(condition: Condition?): String = when (condition) {
         is Condition.TextAppear -> condition.query.value
         is Condition.TextDisappear -> condition.query.value
+        is Condition.Compare -> "${condition.left} ${condition.op} ${condition.right}"
         else -> ""
     }
 
@@ -692,6 +693,7 @@ class RuleEditorDialog(
         is Condition.TextAppear -> "Aparecer o texto \"${condition.query.value}\""
         is Condition.TextDisappear -> "Sumir o texto \"${condition.query.value}\""
         is Condition.Delay -> "Esperar ${condition.ms / 1000}s"
+        is Condition.Compare -> StepDescriber.describeCompare(condition)
         Condition.None -> "Sempre"
     }
 

@@ -32,6 +32,7 @@ import com.breasyclick.BuildConfig
 import com.breasyclick.R
 import com.breasyclick.ads.RewardedAdManager
 import com.breasyclick.data.LogStore
+import com.breasyclick.engine.MonitorController
 import com.breasyclick.engine.RunState
 import com.breasyclick.engine.StartResult
 import com.breasyclick.model.Macro
@@ -46,7 +47,9 @@ import com.breasyclick.util.applySystemBarInsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
 
@@ -56,6 +59,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusEngine: TextView
     private lateinit var macrosList: LinearLayout
     private lateinit var switchDebugPaid: Switch
+    private lateinit var switchDebugPlus: Switch
+    private lateinit var txtMonitorStatus: TextView
+    private lateinit var btnMonitorToggle: Button
     private lateinit var cardDraft: View
     private lateinit var txtDraftTitle: TextView
     private lateinit var txtDraftInfo: TextView
@@ -72,15 +78,36 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val auth = (application as App).container.authRepository
+        if (!auth.isLoggedIn()) {
+            startActivity(Intent(this, LoginActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            })
+            finish()
+            return
+        }
         setContentView(R.layout.activity_main)
         applySystemBarInsets(findViewById(R.id.mainRoot))
 
         mainScroll = findViewById(R.id.mainScroll)
+        findViewById<Button>(R.id.btnLogout).setOnClickListener {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { container.authRepository.logout() }
+                container.engine.stop()
+                startActivity(Intent(this@MainActivity, LoginActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                })
+                finish()
+            }
+        }
         statusPermissions = findViewById(R.id.statusPermissions)
         statusMacros = findViewById(R.id.statusMacros)
         statusEngine = findViewById(R.id.statusEngine)
         macrosList = findViewById(R.id.macrosList)
         switchDebugPaid = findViewById(R.id.switchDebugPaid)
+        switchDebugPlus = findViewById(R.id.switchDebugPlus)
+        txtMonitorStatus = findViewById(R.id.txtMonitorStatus)
+        btnMonitorToggle = findViewById(R.id.btnMonitorToggle)
         cardDraft = findViewById(R.id.cardDraft)
         txtDraftTitle = findViewById(R.id.txtDraftTitle)
         txtDraftInfo = findViewById(R.id.txtDraftInfo)
@@ -89,9 +116,25 @@ class MainActivity : AppCompatActivity() {
         switchDebugPaid.isChecked = container.prefsStore.isDebugPaid()
         switchDebugPaid.setOnCheckedChangeListener { _, isChecked ->
             container.prefsStore.setDebugPaid(isChecked)
-            Toast.makeText(this, if (isChecked) "Plano PAID (debug) ativo" else "Plano FREE ativo", Toast.LENGTH_SHORT).show()
+            container.refreshPlan()
+            Toast.makeText(this, if (isChecked) "Plano PRO (debug) ativo" else "Plano FREE ativo", Toast.LENGTH_SHORT).show()
             refreshStatus()
         }
+
+        switchDebugPlus.visibility = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
+        switchDebugPlus.isChecked = container.prefsStore.isDebugPlus()
+        switchDebugPlus.setOnCheckedChangeListener { _, isChecked ->
+            container.prefsStore.setDebugPlus(isChecked)
+            container.refreshPlan()
+            if (!isChecked) container.monitorController.stop()
+            Toast.makeText(this, if (isChecked) "Plano Plus (debug) ativo" else "Plano Plus desativado", Toast.LENGTH_SHORT).show()
+            refreshStatus()
+        }
+
+        findViewById<Button>(R.id.btnTemplates).setOnClickListener {
+            startActivity(Intent(this, TemplatePickerActivity::class.java))
+        }
+        btnMonitorToggle.setOnClickListener { toggleMonitor() }
 
         findViewById<Button>(R.id.btnPermissions).setOnClickListener {
             startActivity(Intent(this, PermissionOnboardingActivity::class.java))
@@ -194,11 +237,58 @@ class MainActivity : AppCompatActivity() {
 
         observeEngine()
         observeDraft()
+        observeMonitor()
     }
 
     override fun onResume() {
         super.onResume()
-        refreshStatus()
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { container.entitlementStore.refresh() }
+            container.refreshPlan()
+            refreshStatus()
+        }
+    }
+
+    private fun showPlusPaywall() {
+        AlertDialog.Builder(this)
+            .setTitle("Plano Plus")
+            .setMessage(
+                "Templates configuráveis, variáveis, decisão por regra e modo monitor (180s) " +
+                    "estão disponíveis no plano Plus."
+            )
+            .setPositiveButton("OK", null)
+            .apply {
+                if (BuildConfig.DEBUG) {
+                    setNeutralButton("Ativar Plus (debug)") { _, _ ->
+                        container.prefsStore.setDebugPlus(true)
+                        container.refreshPlan()
+                        refreshStatus()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun toggleMonitor() {
+        val mc = container.monitorController
+        if (mc.state.value !is MonitorController.State.Off) {
+            mc.stop()
+            refreshStatus()
+            return
+        }
+        if (container.effectivePlan() != Plan.PLUS) {
+            showPlusPaywall()
+            return
+        }
+        val config = mc.savedConfig()
+        if (config != null) {
+            mc.start(config).onFailure { Toast.makeText(this, it.message, Toast.LENGTH_LONG).show() }
+            refreshStatus()
+            return
+        }
+        // Sem template aplicado: oferece o catálogo para escolher o modelo.
+        Toast.makeText(this, "Aplique um modelo em Modelos / Plus primeiro.", Toast.LENGTH_LONG).show()
+        startActivity(Intent(this, TemplatePickerActivity::class.java))
     }
 
     /**
@@ -296,8 +386,23 @@ class MainActivity : AppCompatActivity() {
         val selected = container.prefsStore.getSelectedMacroId()
         val plan = container.effectivePlan()
         val remaining = container.dailyCounter.remainingToday(plan)
-        val planLabel = if (plan == Plan.PAID) "PRO" else "Grátis"
+        val planLabel = when (plan) {
+            Plan.FREE -> "Grátis"
+            Plan.PRO -> "PRO"
+            Plan.PLUS -> "PLUS"
+        }
         statusMacros.text = "Plano: $planLabel · ${macros.size} rotina(s) · $remaining execuções hoje"
+        txtMonitorStatus.text = when (val ms = container.monitorController.state.value) {
+            is MonitorController.State.Running ->
+                "Monitor ativo · ${ms.config.intervalMs / 1000}s · ${ms.lastNote.ifBlank { "aguardando" }}"
+            is MonitorController.State.Error -> "Monitor: ${ms.reason}"
+            MonitorController.State.Off -> "Monitor: desligado (Plus)"
+        }
+        btnMonitorToggle.text = if (container.monitorController.state.value is MonitorController.State.Off) {
+            "Iniciar monitor"
+        } else {
+            "Parar monitor"
+        }
 
         renderDraftCard()
         renderMacros(macros, selected)
@@ -478,6 +583,14 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 container.draftStore.state.collect { renderDraftCard() }
+            }
+        }
+    }
+
+    private fun observeMonitor() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                container.monitorController.state.collect { refreshStatus() }
             }
         }
     }

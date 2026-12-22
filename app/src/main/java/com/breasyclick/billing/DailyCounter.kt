@@ -8,7 +8,8 @@ import java.util.Locale
 
 object Limits {
     const val FREE_MAX_MACROS = 5
-    const val PAID_MAX_MACROS = 20
+    const val PRO_MAX_MACROS = 20
+    const val PLUS_MAX_MACROS = 50
     const val FREE_BASE_EXECUTIONS = 5
     const val REWARD_EXECUTIONS = 5
     const val MAX_REWARDS_PER_DAY = 2
@@ -42,7 +43,7 @@ class DailyCounter(ctx: Context) {
         return prefs.getInt(kVideos, 0)
     }
 
-    fun dailyCap(plan: Plan): Int = if (plan == Plan.PAID) Int.MAX_VALUE
+    fun dailyCap(plan: Plan): Int = if (plan == Plan.PRO || plan == Plan.PLUS) Int.MAX_VALUE
     else Limits.FREE_BASE_EXECUTIONS + videosWatched() * Limits.REWARD_EXECUTIONS
 
     fun remainingToday(plan: Plan): Int = (dailyCap(plan) - executionsUsed()).coerceAtLeast(0)

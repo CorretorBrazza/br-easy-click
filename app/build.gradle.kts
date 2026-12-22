@@ -31,6 +31,10 @@ val admobRewardedUnitId = envOrProperty(
     "ADMOB_REWARDED_UNIT_ID",
     "ca-app-pub-3940256099942544/5224354917" // Rewarded de teste do Google
 )
+val supabaseUrl = envOrProperty("SUPABASE_URL", "")
+val supabaseAnonKey = envOrProperty("SUPABASE_ANON_KEY", "")
+val authRedirectScheme = envOrProperty("AUTH_REDIRECT_SCHEME", "breasyclick")
+val authRedirectHost = envOrProperty("AUTH_REDIRECT_HOST", "auth")
 
 android {
     namespace = "com.breasyclick"
@@ -46,6 +50,10 @@ android {
 
         manifestPlaceholders["admobAppId"] = admobAppId
         buildConfigField("String", "ADMOB_REWARDED_UNIT_ID", "\"$admobRewardedUnitId\"")
+        buildConfigField("String", "SUPABASE_URL", "\"${supabaseUrl}\"")
+        buildConfigField("String", "SUPABASE_ANON_KEY", "\"${supabaseAnonKey}\"")
+        buildConfigField("String", "AUTH_REDIRECT_SCHEME", "\"${authRedirectScheme}\"")
+        buildConfigField("String", "AUTH_REDIRECT_HOST", "\"${authRedirectHost}\"")
     }
 
     signingConfigs {
@@ -99,6 +107,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-ads:24.9.0")
     implementation("com.jakewharton.timber:timber:5.0.1")
     implementation("androidx.preference:preference-ktx:1.2.1")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     testImplementation("junit:junit:4.13.2")
 }

@@ -2,6 +2,7 @@ package com.breasyclick.util
 
 import com.breasyclick.model.Action
 import com.breasyclick.model.Branch
+import com.breasyclick.model.CompareOp
 import com.breasyclick.model.Condition
 import com.breasyclick.model.Macro
 import com.breasyclick.model.RepeatPolicy
@@ -36,6 +37,15 @@ object StepDescriber {
             val verb = if (action.absent) "sumir" else "aparecer"
             "Esperar o texto \"${action.query.value}\" $verb (até ${formatSeconds(action.timeoutMs)})"
         }
+        is Action.GetText -> {
+            val target = action.saveTo.firstOrNull() ?: action.saveRawTo ?: "variável"
+            "Ler texto da tela → {$target}"
+        }
+        is Action.SetVariable -> "Definir {${action.name}} = ${if (action.valueFromVar) "{${action.value}}" else "\"${action.value}\""}"
+        is Action.LaunchApp -> "Abrir app (${action.packageName})"
+        is Action.HttpRequest -> "${action.method} ${action.url}"
+        is Action.Notify -> "Notificar: ${action.title}"
+        is Action.StartRoutine -> "Executar rotina (${action.macroId})"
         is Action.IfElse -> describeIfElse(action)
         Action.Stop -> "Parar a rotina"
         Action.GoToStart -> "Voltar ao início da rotina"
@@ -56,6 +66,12 @@ object StepDescriber {
         }
         is Action.Wait -> "Esperar ${formatSeconds(action.ms)}"
         is Action.WaitText -> "Esperar texto"
+        is Action.GetText -> "Ler texto da tela"
+        is Action.SetVariable -> "Definir variável"
+        is Action.LaunchApp -> "Abrir app"
+        is Action.HttpRequest -> "Requisição HTTP"
+        is Action.Notify -> "Notificar"
+        is Action.StartRoutine -> "Executar rotina"
         is Action.IfElse -> "Quando acontecer algo"
         Action.Stop -> "Parar a rotina"
         Action.GoToStart -> "Voltar ao início"
@@ -72,6 +88,26 @@ object StepDescriber {
         is Condition.Delay -> "Depois de ${formatSeconds(condition.ms)}"
         is Condition.TextAppear -> "Se aparecer \"${condition.query.value}\""
         is Condition.TextDisappear -> "Se não aparecer \"${condition.query.value}\""
+        is Condition.Compare -> describeCompare(condition)
+    }
+
+    fun describeCompare(c: Condition.Compare): String {
+        val left = if (c.leftIsVar) "{${c.left}}" else "\"${c.left}\""
+        val right = if (c.rightIsVar) "{${c.right}}" else "\"${c.right}\""
+        val op = when (c.op) {
+            CompareOp.EQ -> "=="
+            CompareOp.NEQ -> "!="
+            CompareOp.GT -> ">"
+            CompareOp.LT -> "<"
+            CompareOp.GTE -> ">="
+            CompareOp.LTE -> "<="
+            CompareOp.CONTAINS -> "contém"
+            CompareOp.NOT_CONTAINS -> "não contém"
+            CompareOp.REGEX -> "regex"
+            CompareOp.IS_EMPTY -> "está vazio"
+            CompareOp.NOT_EMPTY -> "não está vazio"
+        }
+        return if (c.op == CompareOp.IS_EMPTY || c.op == CompareOp.NOT_EMPTY) "Se $left $op" else "Se $left $op $right"
     }
 
     fun triggerLabel(trigger: Trigger): String = when (trigger) {

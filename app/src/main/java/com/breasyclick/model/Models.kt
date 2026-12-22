@@ -18,7 +18,10 @@ data class Macro(
      * inteira e é o único controle de velocidade da interface.
      */
     val intervalMs: Long = DEFAULT_INTERVAL_MS,
-    val stopOnError: Boolean = true
+    val stopOnError: Boolean = true,
+    /** Origem do template/nicho quando a rotina veio de um pacote configurável. */
+    val templateId: String = "",
+    val templateVersion: String = ""
 ) {
     companion object {
         /** 700 ms é o suficiente para a maioria dos apps processar o toque anterior. */
@@ -69,6 +72,21 @@ sealed class Condition {
     @Serializable
     @SerialName("text_disappear")
     data class TextDisappear(val query: TextQuery) : Condition()
+
+    /**
+     * Compara uma variável (ou valor literal) com outro valor.
+     * Usado para decisões configuráveis (white-label), ex.: posicao_atual == total_ativos.
+     */
+    @Serializable
+    @SerialName("compare")
+    data class Compare(
+        val left: String,
+        val op: CompareOp = CompareOp.EQ,
+        val right: String = "",
+        /** Se true, [left]/[right] são nomes de variáveis; se false, literais. */
+        val leftIsVar: Boolean = true,
+        val rightIsVar: Boolean = false
+    ) : Condition()
 }
 
 @Serializable
@@ -113,6 +131,62 @@ sealed class Action {
         val waitMs: Long = 0
     ) : Action()
 
+    /** Lê texto da tela (acessibilidade) e salva em variáveis. Suporta regex com grupos de captura. */
+    @Serializable
+    @SerialName("get_text")
+    data class GetText(
+        val query: TextQuery = TextQuery(""),
+        /** Regex opcional aplicada ao texto encontrado; grupos de captura alimentam [saveTo]. */
+        val regex: String? = null,
+        /** Nomes de variáveis para receber os grupos de captura (ou o texto inteiro se vazio). */
+        val saveTo: List<String> = emptyList(),
+        /** Variável opcional para salvar o texto bruto encontrado. */
+        val saveRawTo: String? = null
+    ) : Action()
+
+    /** Define/atualiza uma variável (runtime e opcionalmente persistente). */
+    @Serializable
+    @SerialName("set_variable")
+    data class SetVariable(
+        val name: String,
+        val value: String = "",
+        val persist: Boolean = false,
+        /** Se true, [value] é o nome de outra variável a copiar. */
+        val valueFromVar: Boolean = false
+    ) : Action()
+
+    /** Abre um app pelo package name. */
+    @Serializable
+    @SerialName("launch_app")
+    data class LaunchApp(val packageName: String) : Action()
+
+    /** Requisição HTTP simples (webhook/Supabase etc.). */
+    @Serializable
+    @SerialName("http_request")
+    data class HttpRequest(
+        val url: String,
+        val method: String = "GET",
+        val body: String? = null,
+        val headers: Map<String, String> = emptyMap(),
+        val timeoutMs: Long = 15_000,
+        val saveStatusTo: String? = null,
+        val saveBodyTo: String? = null
+    ) : Action()
+
+    /** Notificação local. */
+    @Serializable
+    @SerialName("notify")
+    data class Notify(
+        val title: String,
+        val message: String = "",
+        /** "high" para alerta sonoro, "low" para silencioso. */
+        val importance: String = "high"
+    ) : Action()
+
+    /** Chama outra rotina/macro por id. */
+    @Serializable
+    @SerialName("start_routine")
+    data class StartRoutine(val macroId: String) : Action()
     /** Encerra a rotina imediatamente (o "end"). */
     @Serializable
     @SerialName("stop")
@@ -163,6 +237,9 @@ enum class MatchMode { Contains, Exact, Regex }
 enum class Field { Text, ContentDesc, ViewId, Any }
 
 @Serializable
+enum class CompareOp { EQ, NEQ, GT, LT, GTE, LTE, CONTAINS, NOT_CONTAINS, REGEX, IS_EMPTY, NOT_EMPTY }
+
+@Serializable
 sealed class FailurePolicy {
     @Serializable
     @SerialName("stop")
@@ -201,4 +278,4 @@ sealed class RepeatPolicy {
     data class ForDuration(val ms: Long) : RepeatPolicy()
 }
 
-enum class Plan { FREE, PAID }
+enum class Plan { FREE, PRO, PLUS }

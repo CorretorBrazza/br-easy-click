@@ -102,7 +102,8 @@ class BillingManager(context: Context) : PurchasesUpdatedListener {
             purchase.purchaseState == Purchase.PurchaseState.PURCHASED &&
                 purchase.products.any { it == SKU_MONTHLY || it == SKU_YEARLY }
         }
-        _plan.value = if (hasActive) Plan.PAID else Plan.FREE
+        // Assinatura Play atual mapeia para PRO. PLUS será concedido por entitlement de conta/backend.
+        _plan.value = if (hasActive) Plan.PRO else Plan.FREE
     }
 
     companion object {

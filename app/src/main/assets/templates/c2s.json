@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 3,
+  "metadata": {
+    "id": "c2s_fila",
+    "name": "C2S — Monitor de fila",
+    "niche": "c2s",
+    "version": "1.1.0",
+    "author": "BR Easy Click",
+    "language": "pt-BR",
+    "description": "Lê 'X de Y' na tela, guarda posicao_atual e posicao_anterior, detecta mudança a cada 180s sem sobrepor captura, ramifica por limiar configurável (Leads / Bolsão), envia webhook opcional e notifica."
+  },
+  "settings": {
+    "interval_ms": "180000",
+    "leads_limite": "3",
+    "rota_leads": "Leads",
+    "rota_bolsao": "Bolsão",
+    "titulo_leads": "C2S — Leads disponíveis",
+    "titulo_bolsao": "C2S — Fila atualizada",
+    "texto_query": "",
+    "texto_regex": "(?i)(\\d+)\\s*(?:de|/)\\s*(\\d+)",
+    "webhook_url": "",
+    "webhook_token": ""
+  },
+  "targetPackage": "",
+  "variables": [
+    { "name": "posicao_atual", "defaultValue": "0", "persist": false, "description": "Posição lida da tela ('X de Y')" },
+    { "name": "posicao_anterior", "defaultValue": "", "persist": true, "description": "Última posição registrada (vazia na 1ª leitura = baseline sem alerta)" },
+    { "name": "total_ativos", "defaultValue": "0", "persist": false, "description": "Total exibido na tela" },
+    { "name": "mudou", "defaultValue": "0", "persist": false, "description": "1 quando a posição mudou" },
+    { "name": "rota", "defaultValue": "", "persist": false, "description": "Rota decidida pelo limiar" },
+    { "name": "texto_bruto", "defaultValue": "", "persist": false, "description": "Texto bruto capturado" },
+    { "name": "ocupado", "defaultValue": "0", "persist": false, "description": "Trava contra sobreposição" }
+  ],
+  "monitor": {
+    "macroId": "c2s_monitor",
+    "intervalMs": ${interval_ms},
+    "busyVar": "ocupado",
+    "targetPackage": ""
+  },
+  "macros": [
+    {
+      "id": "c2s_monitor",
+      "name": "C2S — Verificar fila",
+      "targetPackage": "",
+      "startTrigger": { "type": "manual" },
+      "repeat": { "type": "once" },
+      "intervalMs": 250,
+      "stopOnError": true,
+      "steps": [
+        {
+          "name": "Ler 'X de Y' da tela",
+          "action": {
+            "type": "get_text",
+            "query": { "value": "${texto_query}", "match": "Contains", "field": "Any", "ignoreCase": true },
+            "regex": "${texto_regex}",
+            "saveTo": ["posicao_atual", "total_ativos"],
+            "saveRawTo": "texto_bruto"
+          }
+        },
+        {
+          "name": "Decidir pela mudança de posição",
+          "action": {
+            "type": "if_else",
+            "waitMs": 0,
+            "branches": [
+              {
+                "condition": {
+                  "type": "compare",
+                  "left": "posicao_anterior",
+                  "op": "IS_EMPTY",
+                  "leftIsVar": true,
+                  "rightIsVar": false
+                },
+                "steps": [
+                  { "action": { "type": "set_variable", "name": "posicao_anterior", "value": "{posicao_atual}", "persist": true } },
+                  { "action": { "type": "set_variable", "name": "mudou", "value": "0", "persist": false } }
+                ]
+              },
+              {
+                "condition": {
+                  "type": "compare",
+                  "left": "posicao_atual",
+                  "op": "NEQ",
+                  "right": "posicao_anterior",
+                  "leftIsVar": true,
+                  "rightIsVar": true
+                },
+                "steps": [
+                  { "action": { "type": "set_variable", "name": "mudou", "value": "1", "persist": false } },
+                  {
+                    "name": "Escolher rota pelo limiar configurado",
+                    "action": {
+                      "type": "if_else",
+                      "waitMs": 0,
+                      "branches": [
+                        {
+                          "condition": {
+                            "type": "compare",
+                            "left": "posicao_atual",
+                            "op": "LTE",
+                            "right": "${leads_limite}",
+                            "leftIsVar": true,
+                            "rightIsVar": false
+                          },
+                          "steps": [
+                            { "action": { "type": "set_variable", "name": "rota", "value": "${rota_leads}", "persist": false } },
+                            { "action": { "type": "notify", "title": "${titulo_leads}", "message": "Posição {posicao_atual} de {total_ativos} — rota {rota}", "importance": "high" } }
+                          ]
+                        }
+                      ],
+                      "elseSteps": [
+                        { "action": { "type": "set_variable", "name": "rota", "value": "${rota_bolsao}", "persist": false } },
+                        { "action": { "type": "notify", "title": "${titulo_bolsao}", "message": "Posição {posicao_atual} de {total_ativos} — rota {rota}", "importance": "high" } }
+                      ]
+                    }
+                  },
+                  {
+                    "name": "Enviar evento (opcional)",
+                    "action": {
+                      "type": "http_request",
+                      "url": "${webhook_url}",
+                      "method": "POST",
+                      "headers": {
+                        "Content-Type": "application/json",
+                        "Authorization": "Bearer ${webhook_token}"
+                      },
+                      "body": "{\"posicao_atual\":\"{posicao_atual}\",\"posicao_anterior\":\"{posicao_anterior}\",\"total_ativos\":\"{total_ativos}\",\"rota\":\"{rota}\",\"mudou\":\"{mudou}\"}",
+                      "timeoutMs": 10000,
+                      "saveStatusTo": "http_status"
+                    }
+                  },
+                  { "action": { "type": "set_variable", "name": "posicao_anterior", "value": "{posicao_atual}", "persist": true } }
+                ]
+              }
+            ],
+            "elseSteps": [
+              { "action": { "type": "set_variable", "name": "mudou", "value": "0", "persist": false } }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

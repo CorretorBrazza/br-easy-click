@@ -14,6 +14,7 @@ import com.breasyclick.model.Trigger
 import com.breasyclick.service.AutomationBridge
 import com.breasyclick.service.BridgeRegistry
 import com.breasyclick.service.GestureResult
+import com.breasyclick.util.MacroFeatures
 import com.breasyclick.util.MacroValidator
 import com.breasyclick.util.ScreenMetrics
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 
 class AutomationEngine(
     private val counter: DailyCounter,
@@ -34,24 +38,62 @@ class AutomationEngine(
     private val validate: (Macro) -> MacroValidator.Result,
     private val screen: ScreenMetrics,
     private val gestures: GestureExecutor,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val readVar: (String) -> String? = { null },
+    private val writeVar: (String, String?) -> Unit = { _, _ -> },
+    private val routineLookup: (String) -> Macro? = { null },
+    private val notifier: (title: String, message: String, importance: String) -> Unit = { _, _, _ -> },
+    private val appLauncher: (String) -> Boolean = { false },
+    private val busyVarName: String = "ocupado"
 ) {
     private val _state = MutableStateFlow<RunState>(RunState.Idle)
     val state: StateFlow<RunState> = _state
 
+    /** Trava global "ocupado": impede sobreposição entre monitor e execuções manuais. */
+    private val runLock = AtomicBoolean(false)
+    val isBusy: Boolean get() = runLock.get()
+
     private var job: Job? = null
     private var armedJob: Job? = null
     private var armedLastFireTs: Long = 0L
+    private var runGeneration = 0L
 
     fun start(macro: Macro): StartResult {
+        if (!runLock.compareAndSet(false, true)) {
+            return StartResult.Invalid("Ocupado: outra rotina está em execução")
+        }
+        val generation = ++runGeneration
+        writeVar(busyVarName, "1")
         when (val check = preflight(macro)) {
             StartResult.Started -> Unit
-            else -> return check
+            else -> {
+                releaseBusy(generation)
+                return check
+            }
         }
 
         job?.cancel()
-        job = scope.launch { runMacro(macro) }
+        job = scope.launch {
+            try {
+                runMacro(macro)
+            } finally {
+                releaseBusy(generation)
+            }
+        }
         return StartResult.Started
+    }
+
+    /** Inicia e aguarda o término; usado pelo modo monitor para respeitar a trava. */
+    suspend fun startAndWait(macro: Macro): StartResult {
+        val started = start(macro)
+        if (started == StartResult.Started) job?.join()
+        return started
+    }
+
+    private fun releaseBusy(generation: Long) {
+        if (generation != runGeneration) return
+        runLock.set(false)
+        writeVar(busyVarName, "0")
     }
 
     /**
@@ -78,6 +120,9 @@ class AutomationEngine(
         if (!BridgeRegistry.isConnected.value) return StartResult.ServiceNotReady
 
         val plan = planProvider()
+        if (plan != Plan.PLUS && MacroFeatures.usesPlus(macro)) {
+            return StartResult.Invalid("Esta rotina usa recursos Plus. Ative o plano Plus para executá-la.")
+        }
         if (consume) {
             if (!counter.tryConsume(plan)) {
                 return StartResult.LimitReached(
@@ -171,6 +216,7 @@ class AutomationEngine(
             }
             delay(START_SETTLE_MS)
 
+            val ctx = RunContext(readPersistent = readVar, writePersistent = writeVar)
             val repeat = macro.repeat
             val durationEnd = (repeat as? RepeatPolicy.ForDuration)
                 ?.let { System.currentTimeMillis() + it.ms.coerceAtLeast(0L) }
@@ -193,7 +239,7 @@ class AutomationEngine(
                         continue
                     }
                     if (!currentCoroutineContext().isActive) return
-                    when (val o = runStep(macro, step, idx, iter)) {
+                    when (val o = runStep(macro, step, idx, iter, ctx)) {
                         StepOutcome.Ok, StepOutcome.Skip -> idx++
                         is StepOutcome.JumpTo -> {
                             val maxJumps = (step.onFailure as? FailurePolicy.GotoStep)?.maxJumps ?: 20
@@ -242,7 +288,7 @@ class AutomationEngine(
         data class StopWithError(val error: RunState.Error) : StepOutcome()
     }
 
-    private suspend fun runStep(macro: Macro, step: Step, idx: Int, iter: Int): StepOutcome {
+    private suspend fun runStep(macro: Macro, step: Step, idx: Int, iter: Int, ctx: RunContext): StepOutcome {
         val bridge = BridgeRegistry.current
             ?: return StepOutcome.StopWithError(RunState.Error.ServiceLost(macro.id))
         val timeout = step.timeoutMs ?: defaultTimeout(step)
@@ -265,6 +311,7 @@ class AutomationEngine(
             }
             is Condition.TextAppear -> waitForText(bridge, c.query, timeout, wantPresent = true)
             is Condition.TextDisappear -> waitForText(bridge, c.query, timeout, wantPresent = false)
+            is Condition.Compare -> ctx.compare(c)
         }
         if (!condOk) return applyFailure(step, RunState.Error.Timeout(macro.id, idx))
 
@@ -292,12 +339,55 @@ class AutomationEngine(
                 return StepOutcome.Ok
             }
 
+            is Action.GetText -> {
+                _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.EXECUTING_ACTION, iter)
+                val found = extractText(bridge, action, ctx)
+                if (!found) return applyFailure(step, RunState.Error.Timeout(macro.id, idx))
+                _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.POST_DELAY, iter)
+                pauseBetweenActions(macro)
+                return StepOutcome.Ok
+            }
+
+            is Action.SetVariable -> {
+                val value = if (action.valueFromVar) (ctx.get(action.value) ?: "") else ctx.interpolate(action.value)
+                ctx.set(action.name, value, persist = action.persist)
+                LogStore.d("Engine", "Var ${action.name} = $value (persist=${action.persist})")
+                return StepOutcome.Ok
+            }
+
+            is Action.LaunchApp -> {
+                val pkg = ctx.interpolate(action.packageName)
+                val ok = appLauncher(pkg)
+                if (!ok) return applyFailure(step, RunState.Error.GestureFailed(macro.id, idx, "não foi possível abrir $pkg"))
+                return StepOutcome.Ok
+            }
+
+            is Action.HttpRequest -> {
+                val ok = performHttp(action, ctx)
+                if (!ok) return applyFailure(step, RunState.Error.GestureFailed(macro.id, idx, "falha HTTP"))
+                return StepOutcome.Ok
+            }
+
+            is Action.Notify -> {
+                notifier(ctx.interpolate(action.title), ctx.interpolate(action.message), action.importance)
+                return StepOutcome.Ok
+            }
+
+            is Action.StartRoutine -> {
+                val target = routineLookup(action.macroId)
+                    ?: return applyFailure(step, RunState.Error.GestureFailed(macro.id, idx, "rotina não encontrada: ${action.macroId}"))
+                // Executa a rotina alvo inline (mesmo contexto de execução).
+                val result = runRoutineInline(macro, target, idx, iter, ctx)
+                if (result != StepOutcome.Ok) return result
+                return StepOutcome.Ok
+            }
+
             is Action.IfElse -> {
                 _state.value = RunState.Running(macro.id, idx, RunState.Running.Phase.WAITING_CONDITION, iter)
-                val branchSteps = selectIfElseBranch(bridge, action)
+                val branchSteps = selectIfElseBranch(bridge, action, ctx)
                 for ((bIdx, bStep) in branchSteps.withIndex()) {
                     if (!currentCoroutineContext().isActive) return StepOutcome.Cancelled
-                    when (val outcome = runStep(macro, bStep, bIdx, iter)) {
+                    when (val outcome = runStep(macro, bStep, bIdx, iter, ctx)) {
                         StepOutcome.Ok, StepOutcome.Skip -> Unit
                         is StepOutcome.JumpTo -> Unit
                         StepOutcome.Cancelled, StepOutcome.Restart, StepOutcome.StopMacro -> return outcome
@@ -349,15 +439,96 @@ class AutomationEngine(
         return applyFailure(step, lastError ?: RunState.Error.GestureFailed(macro.id, idx, "falha desconhecida"))
     }
 
+    private fun extractText(bridge: AutomationBridge, action: Action.GetText, ctx: RunContext): Boolean {
+        val pattern = action.regex?.takeIf { it.isNotBlank() }
+        // Sem query específica (ou com regex), varre os textos visíveis da tela:
+        // permite templates white-label que não dependem de um rótulo fixo.
+        val candidates = if (action.query.value.isBlank()) {
+            bridge.captureScreenTexts().mapNotNull { it.takeIf(String::isNotBlank) }
+        } else {
+            bridge.findNodes(action.query).mapNotNull { it.text ?: it.contentDesc }
+        }
+        if (candidates.isEmpty()) return false
+
+        if (pattern == null) {
+            val raw = candidates.first()
+            action.saveRawTo?.takeIf { it.isNotBlank() }?.let { ctx.set(it, raw, persist = false) }
+            val target = action.saveTo.firstOrNull() ?: return action.saveRawTo?.isNotBlank() == true
+            ctx.set(target, raw, persist = false)
+            return true
+        }
+
+        val re = runCatching { Regex(pattern) }.getOrNull() ?: return false
+        for (text in candidates) {
+            val m = re.find(text) ?: continue
+            action.saveRawTo?.takeIf { it.isNotBlank() }?.let { ctx.set(it, text, persist = false) }
+            if (action.saveTo.isEmpty()) return true
+            val groups = m.groupValues.drop(1) // capture groups
+            for ((i, name) in action.saveTo.withIndex()) {
+                val value = groups.getOrNull(i) ?: if (i == 0) m.value else ""
+                ctx.set(name, value, persist = false)
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun performHttp(action: Action.HttpRequest, ctx: RunContext): Boolean {
+        return runCatching {
+            val url = URL(ctx.interpolate(action.url))
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = action.method.uppercase()
+                connectTimeout = action.timeoutMs.toInt().coerceAtLeast(1000)
+                readTimeout = action.timeoutMs.toInt().coerceAtLeast(1000)
+                doInput = true
+                action.headers.forEach { (k, v) -> setRequestProperty(k, ctx.interpolate(v)) }
+                val body = action.body?.let { ctx.interpolate(it) }
+                if (body != null && requestMethod != "GET") {
+                    doOutput = true
+                    outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                }
+            }
+            val code = conn.responseCode
+            val body = runCatching {
+                (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            }.getOrDefault("")
+            action.saveStatusTo?.takeIf { it.isNotBlank() }?.let { ctx.set(it, code.toString(), persist = false) }
+            action.saveBodyTo?.takeIf { it.isNotBlank() }?.let { ctx.set(it, body, persist = false) }
+            conn.disconnect()
+            code in 200..299
+        }.onFailure { Timber.w(it, "HTTP falhou") }.getOrDefault(false)
+    }
+
+    private suspend fun runRoutineInline(
+        parent: Macro,
+        target: Macro,
+        parentIdx: Int,
+        iter: Int,
+        ctx: RunContext
+    ): StepOutcome {
+        for ((i, step) in target.steps.withIndex()) {
+            if (!step.enabled) continue
+            if (!currentCoroutineContext().isActive) return StepOutcome.Cancelled
+            when (val outcome = runStep(parent, step, i, iter, ctx)) {
+                StepOutcome.Ok, StepOutcome.Skip -> Unit
+                is StepOutcome.JumpTo -> Unit // jump interno simples ignorado no inline MVP
+                StepOutcome.Cancelled, StepOutcome.Restart, StepOutcome.StopMacro -> return outcome
+                is StepOutcome.StopWithError -> if (target.stopOnError) return outcome
+            }
+        }
+        return StepOutcome.Ok
+    }
+
     private suspend fun selectIfElseBranch(
         bridge: AutomationBridge,
-        ifElse: Action.IfElse
+        ifElse: Action.IfElse,
+        ctx: RunContext
     ): List<Step> {
         val waitMs = ifElse.waitMs.coerceAtLeast(0L)
         val deadline = System.currentTimeMillis() + waitMs
         while (currentCoroutineContext().isActive) {
             for (branch in ifElse.branches) {
-                if (branchMatches(bridge, branch)) return branch.steps
+                if (branchMatches(bridge, branch, ctx)) return branch.steps
             }
             val remaining = deadline - System.currentTimeMillis()
             if (remaining <= 0L) break
@@ -366,12 +537,13 @@ class AutomationEngine(
         return ifElse.elseSteps
     }
 
-    private fun branchMatches(bridge: AutomationBridge, branch: Branch): Boolean =
+    private fun branchMatches(bridge: AutomationBridge, branch: Branch, ctx: RunContext): Boolean =
         when (val c = branch.condition) {
             Condition.None -> true
             is Condition.Delay -> true
             is Condition.TextAppear -> bridge.findNodes(c.query).isNotEmpty()
             is Condition.TextDisappear -> bridge.findNodes(c.query).isEmpty()
+            is Condition.Compare -> ctx.compare(c)
         }
 
     /**
@@ -441,4 +613,3 @@ class AutomationEngine(
         const val STEP_FOREGROUND_TIMEOUT_MS = 3_000L
     }
 }
-

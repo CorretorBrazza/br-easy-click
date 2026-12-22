@@ -30,7 +30,11 @@ class MacroRepository(
 
         val existing = all()
         val isNew = existing.none { it.id == macro.id }
-        val max = if (planProvider() == Plan.PAID) Limits.PAID_MAX_MACROS else Limits.FREE_MAX_MACROS
+        val max = when (planProvider()) {
+            Plan.FREE -> Limits.FREE_MAX_MACROS
+            Plan.PRO -> Limits.PRO_MAX_MACROS
+            Plan.PLUS -> Limits.PLUS_MAX_MACROS
+        }
         if (isNew && existing.size >= max) return SaveResult.LimitReached(max)
 
         store.upsertMacro(macro)

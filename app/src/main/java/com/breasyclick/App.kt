@@ -14,6 +14,7 @@ class App : Application() {
             Timber.plant(Timber.DebugTree())
         }
         container = AppContainer.get(this)
+        container.bootstrap()
         MobileAds.initialize(this)
     }
 }

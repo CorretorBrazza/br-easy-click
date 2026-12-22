@@ -1,6 +1,7 @@
 package com.breasyclick.ui
 
 import android.app.Activity
+import android.widget.Toast
 import com.breasyclick.model.Action
 import com.breasyclick.model.GlobalKind
 import com.breasyclick.model.MatchMode
@@ -278,6 +279,13 @@ object ActionPicker {
                 "Ver e mudar as condições e as ações"
             ) {
                 onResult(StepEdit.OpenRule)
+            }
+
+            is Action.GetText, is Action.SetVariable, is Action.LaunchApp,
+            is Action.HttpRequest, is Action.Notify, is Action.StartRoutine -> {
+                choices += BigDialogs.Choice("Ação Plus", "Este tipo é configurado via template/JSON (Plus).") {
+                    Toast.makeText(activity, "Edite este passo pelo template/JSON.", Toast.LENGTH_SHORT).show()
+                }
             }
 
             Action.Stop, Action.GoToStart -> Unit
