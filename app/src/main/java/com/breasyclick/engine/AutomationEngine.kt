@@ -64,7 +64,7 @@ class AutomationEngine(
         }
         val generation = ++runGeneration
         writeVar(busyVarName, "1")
-        when (val check = preflight(macro)) {
+        when (val check = preflight(macro, consume = false)) {
             StartResult.Started -> Unit
             else -> {
                 releaseBusy(generation)
@@ -170,6 +170,11 @@ class AutomationEngine(
                 armedLastFireTs = System.currentTimeMillis()
                 when (val r = start(macro)) {
                     StartResult.Started -> job?.join()
+                    is StartResult.LimitReached -> {
+                        Timber.w("arm: limite diário atingido; desarmando")
+                        _state.value = RunState.Stopped(macro.id)
+                        return@launch
+                    }
                     else -> Timber.w("arm: start recusou (%s); permanece ARMED", r)
                 }
                 if (currentCoroutineContext().isActive) _state.value = RunState.Armed(macro.id)
@@ -208,15 +213,19 @@ class AutomationEngine(
                 _state.value = RunState.Error.ServiceLost(macro.id)
                 return
             }
-            // Garante que o app alvo está na frente ANTES do primeiro toque e dá
-            // um respiro para os marcadores do painel saírem da frente do toque.
+            // Garante que o app alvo está na frente ANTES de debitar cota e do primeiro toque.
             if (!waitForForeground(bridge, macro.targetPackage, START_FOREGROUND_TIMEOUT_MS)) {
                 _state.value = RunState.Error.TargetNotForeground(macro.id)
+                return
+            }
+            if (!counter.tryConsume(planProvider())) {
+                _state.value = RunState.Stopped(macro.id)
                 return
             }
             delay(START_SETTLE_MS)
 
             val ctx = RunContext(readPersistent = readVar, writePersistent = writeVar)
+            val callStack = linkedSetOf(macro.id)
             val repeat = macro.repeat
             val durationEnd = (repeat as? RepeatPolicy.ForDuration)
                 ?.let { System.currentTimeMillis() + it.ms.coerceAtLeast(0L) }
@@ -239,7 +248,7 @@ class AutomationEngine(
                         continue
                     }
                     if (!currentCoroutineContext().isActive) return
-                    when (val o = runStep(macro, step, idx, iter, ctx)) {
+                    when (val o = runStep(macro, step, idx, iter, ctx, callStack)) {
                         StepOutcome.Ok, StepOutcome.Skip -> idx++
                         is StepOutcome.JumpTo -> {
                             val maxJumps = (step.onFailure as? FailurePolicy.GotoStep)?.maxJumps ?: 20
@@ -288,7 +297,14 @@ class AutomationEngine(
         data class StopWithError(val error: RunState.Error) : StepOutcome()
     }
 
-    private suspend fun runStep(macro: Macro, step: Step, idx: Int, iter: Int, ctx: RunContext): StepOutcome {
+    private suspend fun runStep(
+        macro: Macro,
+        step: Step,
+        idx: Int,
+        iter: Int,
+        ctx: RunContext,
+        callStack: MutableSet<String> = linkedSetOf(macro.id)
+    ): StepOutcome {
         val bridge = BridgeRegistry.current
             ?: return StepOutcome.StopWithError(RunState.Error.ServiceLost(macro.id))
         val timeout = step.timeoutMs ?: defaultTimeout(step)
@@ -374,10 +390,16 @@ class AutomationEngine(
             }
 
             is Action.StartRoutine -> {
+                if (action.macroId in callStack) {
+                    return applyFailure(
+                        step,
+                        RunState.Error.GestureFailed(macro.id, idx, "ciclo detectado na chamada de rotina: ${action.macroId}")
+                    )
+                }
                 val target = routineLookup(action.macroId)
                     ?: return applyFailure(step, RunState.Error.GestureFailed(macro.id, idx, "rotina não encontrada: ${action.macroId}"))
                 // Executa a rotina alvo inline (mesmo contexto de execução).
-                val result = runRoutineInline(macro, target, idx, iter, ctx)
+                val result = runRoutineInline(macro, target, idx, iter, ctx, callStack)
                 if (result != StepOutcome.Ok) return result
                 return StepOutcome.Ok
             }
@@ -387,7 +409,7 @@ class AutomationEngine(
                 val branchSteps = selectIfElseBranch(bridge, action, ctx)
                 for ((bIdx, bStep) in branchSteps.withIndex()) {
                     if (!currentCoroutineContext().isActive) return StepOutcome.Cancelled
-                    when (val outcome = runStep(macro, bStep, bIdx, iter, ctx)) {
+                    when (val outcome = runStep(macro, bStep, bIdx, iter, ctx, callStack)) {
                         StepOutcome.Ok, StepOutcome.Skip -> Unit
                         is StepOutcome.JumpTo -> Unit
                         StepOutcome.Cancelled, StepOutcome.Restart, StepOutcome.StopMacro -> return outcome
@@ -476,6 +498,9 @@ class AutomationEngine(
     private fun performHttp(action: Action.HttpRequest, ctx: RunContext): Boolean {
         return runCatching {
             val url = URL(ctx.interpolate(action.url))
+            require(url.protocol == "https" || url.protocol == "http") {
+                "Esquema de URL não permitido: ${url.protocol}"
+            }
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = action.method.uppercase()
                 connectTimeout = action.timeoutMs.toInt().coerceAtLeast(1000)
@@ -488,14 +513,22 @@ class AutomationEngine(
                     outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 }
             }
-            val code = conn.responseCode
-            val body = runCatching {
-                (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
-            }.getOrDefault("")
-            action.saveStatusTo?.takeIf { it.isNotBlank() }?.let { ctx.set(it, code.toString(), persist = false) }
-            action.saveBodyTo?.takeIf { it.isNotBlank() }?.let { ctx.set(it, body, persist = false) }
-            conn.disconnect()
-            code in 200..299
+            try {
+                val code = conn.responseCode
+                val body = runCatching {
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    stream?.use { s ->
+                        val buf = ByteArray(256 * 1024)
+                        val read = s.read(buf)
+                        if (read > 0) String(buf, 0, read, Charsets.UTF_8) else ""
+                    }.orEmpty()
+                }.getOrDefault("")
+                action.saveStatusTo?.takeIf { it.isNotBlank() }?.let { ctx.set(it, code.toString(), persist = false) }
+                action.saveBodyTo?.takeIf { it.isNotBlank() }?.let { ctx.set(it, body, persist = false) }
+                code in 200..299
+            } finally {
+                conn.disconnect()
+            }
         }.onFailure { Timber.w(it, "HTTP falhou") }.getOrDefault(false)
     }
 
@@ -504,17 +537,23 @@ class AutomationEngine(
         target: Macro,
         parentIdx: Int,
         iter: Int,
-        ctx: RunContext
+        ctx: RunContext,
+        callStack: MutableSet<String>
     ): StepOutcome {
-        for ((i, step) in target.steps.withIndex()) {
-            if (!step.enabled) continue
-            if (!currentCoroutineContext().isActive) return StepOutcome.Cancelled
-            when (val outcome = runStep(parent, step, i, iter, ctx)) {
-                StepOutcome.Ok, StepOutcome.Skip -> Unit
-                is StepOutcome.JumpTo -> Unit // jump interno simples ignorado no inline MVP
-                StepOutcome.Cancelled, StepOutcome.Restart, StepOutcome.StopMacro -> return outcome
-                is StepOutcome.StopWithError -> if (target.stopOnError) return outcome
+        callStack.add(target.id)
+        try {
+            for ((i, step) in target.steps.withIndex()) {
+                if (!step.enabled) continue
+                if (!currentCoroutineContext().isActive) return StepOutcome.Cancelled
+                when (val outcome = runStep(parent, step, i, iter, ctx, callStack)) {
+                    StepOutcome.Ok, StepOutcome.Skip -> Unit
+                    is StepOutcome.JumpTo -> Unit // jump interno simples ignorado no inline MVP
+                    StepOutcome.Cancelled, StepOutcome.Restart, StepOutcome.StopMacro -> return outcome
+                    is StepOutcome.StopWithError -> if (target.stopOnError) return outcome
+                }
             }
+        } finally {
+            callStack.remove(target.id)
         }
         return StepOutcome.Ok
     }

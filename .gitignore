@@ -24,3 +24,5 @@ keystore.properties
 *.jks
 *.keystore
 /release.keystore
+supabase senhas criadas.txt
+*senhas*.txt

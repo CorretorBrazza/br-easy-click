@@ -11,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -19,6 +20,7 @@ import com.breasyclick.R
 import com.breasyclick.data.TemplateStore
 import com.breasyclick.model.Plan
 import com.breasyclick.util.Apps
+import com.breasyclick.util.applySystemBarInsets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -34,6 +36,7 @@ class TemplatePickerActivity : AppCompatActivity() {
     private lateinit var contentRoot: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         title = "Modelos de automação"
 
@@ -46,6 +49,7 @@ class TemplatePickerActivity : AppCompatActivity() {
         contentRoot = content
         root.addView(content)
         setContentView(root)
+        applySystemBarInsets(root)
 
         content.addView(TextView(this).apply {
             text = "Modelos configuráveis por JSON. Ajuste os parâmetros e escolha o app alvo; " +

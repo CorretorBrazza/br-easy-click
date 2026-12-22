@@ -3,16 +3,20 @@ package com.breasyclick.ui
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.breasyclick.App
+import com.breasyclick.BuildConfig
 import com.breasyclick.R
 import com.breasyclick.auth.AuthConfig
 import com.breasyclick.auth.AuthSession
+import com.breasyclick.util.applySystemBarInsets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -23,8 +27,10 @@ class LoginActivity : AppCompatActivity() {
     private val auth get() = container.authRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_login)
+        applySystemBarInsets(findViewById(R.id.loginRoot))
 
         if (auth.isLoggedIn()) {
             goMain(); return
@@ -36,9 +42,17 @@ class LoginActivity : AppCompatActivity() {
         val hint = findViewById<TextView>(R.id.txtAuthHint)
 
         hint.text = if (AuthConfig.isConfigured()) {
-            "Login obrigatório. Sessão será mantida neste dispositivo."
+            "Sua sessão permanece ativa neste dispositivo."
         } else {
-            "Configuração necessária: SUPABASE_URL e SUPABASE_ANON_KEY (BuildConfig/env)."
+            "Login online indisponível nesta versão."
+        }
+
+        // DEBUG button (visible only in debug builds)
+        findViewById<Button>(R.id.btnDebugDemo).visibility = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
+        findViewById<Button>(R.id.btnDebugDemo).setOnClickListener {
+            runAuth(status, "Entrando em modo teste (DEBUG)...") {
+                auth.signInDebugLocal().map { "Entrando..." }
+            }
         }
 
         findViewById<Button>(R.id.btnLogin).setOnClickListener {

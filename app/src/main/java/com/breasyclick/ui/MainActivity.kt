@@ -94,6 +94,7 @@ class MainActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 withContext(Dispatchers.IO) { container.authRepository.logout() }
                 container.engine.stop()
+                container.monitorController.stop()
                 startActivity(Intent(this@MainActivity, LoginActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
                 })
@@ -658,27 +659,87 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAboutDialog() {
-        val prefs = container.prefsStore
-        val statusText = when {
-            prefs.isLifetimePro() -> "Plano: PRO Vitalício"
-            prefs.proExpiryDate() > System.currentTimeMillis() -> {
-                val df = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault())
-                "Plano: PRO até ${df.format(java.util.Date(prefs.proExpiryDate()))}"
-            }
-            else -> "Plano: Grátis (5 rotinas / 5 execuções por dia)"
+        val statusText = when (container.effectivePlan()) {
+            Plan.PLUS -> "Plano: PLUS (acesso completo + monitor)"
+            Plan.PRO -> "Plano: PRO (20 rotinas / execuções ilimitadas)"
+            Plan.FREE -> "Plano: Grátis (5 rotinas / 5 execuções por dia)"
         }
         val builder = AlertDialog.Builder(this)
             .setTitle("Sobre o BR Easy Click")
             .setMessage(
                 "Versão ${BuildConfig.VERSION_NAME}\n\n$statusText\n\n" +
-                    "Automação de toques por rotina, feita para facilitar o dia a dia."
+                    "Automação de toques por rotina, feita para facilitar o dia a dia.\n\n" +
+                    "Privacidade: o diagnóstico e os textos lidos ficam apenas neste aparelho."
             )
             .setPositiveButton("OK", null)
-
-        if (BuildConfig.DEBUG) {
-            builder.setNeutralButton("Código de acesso") { _, _ -> showProCodeDialog() }
-        }
+            .setNegativeButton("Planos / Restaurar") { _, _ -> showSubscriptionDialog() }
+            .setNeutralButton(if (BuildConfig.DEBUG) "Código / Conta" else "Excluir conta") { _, _ ->
+                if (BuildConfig.DEBUG) showProOrAccountDialog() else confirmDeleteAccount()
+            }
         builder.show()
+    }
+
+    private fun showSubscriptionDialog() {
+        val options = arrayOf(
+            "Assinar PRO mensal",
+            "Assinar PRO anual",
+            "Restaurar compras"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Planos BR Easy Click")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> container.billingManager.launchSubscription(
+                        this,
+                        com.breasyclick.billing.BillingManager.SKU_MONTHLY
+                    ) { msg -> BigDialogs.toast(this, msg) }
+                    1 -> container.billingManager.launchSubscription(
+                        this,
+                        com.breasyclick.billing.BillingManager.SKU_YEARLY
+                    ) { msg -> BigDialogs.toast(this, msg) }
+                    2 -> {
+                        container.billingManager.refreshPurchases()
+                        BigDialogs.toast(this, "Verificando assinaturas...")
+                    }
+                }
+            }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    private fun showProOrAccountDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Opções")
+            .setItems(arrayOf("Código de acesso (debug)", "Excluir conta")) { _, which ->
+                if (which == 0) showProCodeDialog() else confirmDeleteAccount()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun confirmDeleteAccount() {
+        BigDialogs.confirm(
+            this,
+            "Excluir conta?",
+            "Sua conta e sessão neste dispositivo serão removidas permanentemente.",
+            "Excluir conta"
+        ) {
+            lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    container.authRepository.requestAccountDeletion()
+                }
+                res.onSuccess {
+                    container.engine.stop()
+                    container.monitorController.stop()
+                    startActivity(Intent(this@MainActivity, LoginActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                    })
+                    finish()
+                }.onFailure { err ->
+                    BigDialogs.toast(this@MainActivity, "Não foi possível excluir: ${err.message}")
+                }
+            }
+        }.show()
     }
 
     private fun showProCodeDialog() {

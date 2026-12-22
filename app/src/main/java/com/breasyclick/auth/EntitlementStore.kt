@@ -48,11 +48,14 @@ class EntitlementStore(
     fun effectivePlan(userId: String, localPro: Boolean): Plan {
         if (BuildConfig.DEBUG && prefsStore.isDebugPlus()) return Plan.PLUS
         val ent = cached(userId)
-        if (ent != null && (ent.expiresAt <= 0L || ent.expiresAt > System.currentTimeMillis())) {
-            if (ent.plan == Plan.PLUS) return Plan.PLUS
+        val activeEntPlan = if (ent != null && (ent.expiresAt <= 0L || ent.expiresAt > System.currentTimeMillis())) {
+            ent.plan
+        } else {
+            Plan.FREE
         }
+        if (activeEntPlan == Plan.PLUS) return Plan.PLUS
         if (BuildConfig.DEBUG && prefsStore.isDebugPaid() || localPro) return Plan.PRO
-        return ent?.plan ?: Plan.FREE
+        return activeEntPlan
     }
 
     /** Atualiza o cache a partir do backend; falha de rede mantém o cache (offline OK). */
@@ -69,10 +72,15 @@ class EntitlementStore(
             setRequestProperty("Authorization", "Bearer ${session.accessToken}")
             setRequestProperty("Accept", "application/json")
         }
-        val code = conn.responseCode
-        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
-            ?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
-        conn.disconnect()
+        val code: Int
+        val text: String
+        try {
+            code = conn.responseCode
+            text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+        } finally {
+            conn.disconnect()
+        }
         if (code !in 200..299) {
             Timber.w("Entitlement refresh falhou (%s): %s", code, text)
             return@runCatching cached(userId)
@@ -84,13 +92,26 @@ class EntitlementStore(
             "PRO" -> Plan.PRO
             else -> Plan.FREE
         }
+        val expiresRaw = row["expires_at"]?.jsonPrimitive
+        val expiresAtMs = parseExpiresAt(expiresRaw?.contentOrNull, expiresRaw?.longOrNull)
         val ent = CachedEntitlement(
             userId = userId,
             plan = plan,
-            expiresAt = row["expires_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+            expiresAt = expiresAtMs,
             updatedAt = System.currentTimeMillis()
         )
         prefs.edit().putString("ent_$userId", json.encodeToString(ent)).apply()
         ent
+    }
+
+    private fun parseExpiresAt(raw: String?, asLong: Long?): Long {
+        if (asLong != null && asLong > 0L) {
+            // Normaliza epoch em segundos para milissegundos.
+            return if (asLong < 100_000_000_000L) asLong * 1000L else asLong
+        }
+        if (raw.isNullOrBlank()) return 0L
+        return runCatching { java.time.Instant.parse(raw).toEpochMilli() }
+            .recoverCatching { java.time.OffsetDateTime.parse(raw).toInstant().toEpochMilli() }
+            .getOrDefault(0L)
     }
 }

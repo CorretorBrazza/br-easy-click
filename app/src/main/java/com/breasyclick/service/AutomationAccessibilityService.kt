@@ -101,21 +101,29 @@ class AutomationAccessibilityService : AccessibilityService(), AutomationBridge 
 
     override fun captureScreenTexts(): List<String> {
         val root = rootInActiveWindow ?: return emptyList()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
         return try {
             if (root.packageName?.toString() == packageName) return emptyList()
             val out = LinkedHashSet<String>()
-            val queue = ArrayDeque<AccessibilityNodeInfo>()
             queue.add(root)
             while (queue.isNotEmpty() && out.size < 60) {
                 val node = queue.removeFirst()
-                node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
-                node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
-                for (i in 0 until node.childCount) {
-                    node.getChild(i)?.let { queue.add(it) }
+                try {
+                    node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+                    node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+                    for (i in 0 until node.childCount) {
+                        node.getChild(i)?.let { queue.add(it) }
+                    }
+                } finally {
+                    if (node !== root) recycleIfNeeded(node)
                 }
             }
             out.toList()
         } finally {
+            while (queue.isNotEmpty()) {
+                val leftover = queue.removeFirst()
+                if (leftover !== root) recycleIfNeeded(leftover)
+            }
             recycleIfNeeded(root)
         }
     }
@@ -225,10 +233,15 @@ class AutomationAccessibilityService : AccessibilityService(), AutomationBridge 
 
     private fun realScreenSize(): Pair<Int, Int> {
         val wm = getSystemService(WINDOW_SERVICE) as android.view.WindowManager
-        val dm = android.util.DisplayMetrics()
-        @Suppress("DEPRECATION")
-        wm.defaultDisplay.getRealMetrics(dm)
-        return dm.widthPixels to dm.heightPixels
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.currentWindowMetrics.bounds
+            bounds.width() to bounds.height()
+        } else {
+            val dm = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(dm)
+            dm.widthPixels to dm.heightPixels
+        }
     }
 
     private fun clampToScreen(xPx: Int, yPx: Int): Pair<Int, Int> {

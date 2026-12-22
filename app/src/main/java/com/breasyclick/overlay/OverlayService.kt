@@ -1270,7 +1270,7 @@ class OverlayService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_breasyclick)
             .setOngoing(true)
             .addAction(android.R.drawable.ic_media_pause, getString(R.string.overlay_stop), stopIntent)
             .build()

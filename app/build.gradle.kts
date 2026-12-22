@@ -49,6 +49,8 @@ android {
         versionName = "1.0.0"
 
         manifestPlaceholders["admobAppId"] = admobAppId
+        manifestPlaceholders["authRedirectScheme"] = authRedirectScheme
+        manifestPlaceholders["authRedirectHost"] = authRedirectHost
         buildConfigField("String", "ADMOB_REWARDED_UNIT_ID", "\"$admobRewardedUnitId\"")
         buildConfigField("String", "SUPABASE_URL", "\"${supabaseUrl}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${supabaseAnonKey}\"")
@@ -69,7 +71,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

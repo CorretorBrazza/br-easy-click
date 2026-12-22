@@ -147,7 +147,13 @@ class TemplateStore(
                 is MacroValidator.Result.Error -> return ApplyResult.Invalid("${m.name}: ${v.reason}")
                 else -> Unit
             }
-            macroRepository.save(m)
+            when (val saved = macroRepository.save(m)) {
+                SaveResult.Ok, is SaveResult.WarnButSaved -> Unit
+                is SaveResult.LimitReached ->
+                    return ApplyResult.Invalid("Limite de rotinas atingido (${saved.max}).")
+                is SaveResult.Invalid ->
+                    return ApplyResult.Invalid("${m.name}: ${saved.reason}")
+            }
         }
         // Inicializa variáveis declaradas sem sobrescrever valores já coletados.
         for (v in template.variables) {
@@ -193,7 +199,12 @@ class TemplateStore(
         when {
             action is Action.HttpRequest -> {
                 if (action.url.isBlank()) null else step.copy(
-                    action = action.copy(headers = action.headers.filterValues { it.isNotBlank() })
+                    action = action.copy(
+                        headers = action.headers.filter { (k, v) ->
+                            val trimmed = v.trim()
+                            trimmed.isNotEmpty() && !(k.equals("Authorization", ignoreCase = true) && trimmed.equals("Bearer", ignoreCase = true))
+                        }
+                    )
                 )
             }
             action is Action.IfElse -> step.copy(

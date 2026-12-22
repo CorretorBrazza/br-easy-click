@@ -38,11 +38,12 @@ object MacroValidator {
         } catch (_: PackageManager.NameNotFoundException) {
             return Result.Error("O aplicativo escolhido não está instalado")
         }
+        var warning: String? = null
         when (pkgInfo.category) {
             ApplicationInfo.CATEGORY_GAME ->
                 return Result.Error("O BR Easy Click não é destinado a jogos")
             ApplicationInfo.CATEGORY_UNDEFINED ->
-                return Result.Warn("Não foi possível confirmar que este app não é um jogo")
+                warning = "Não foi possível confirmar que este app não é um jogo"
             else -> Unit
         }
 
@@ -69,7 +70,7 @@ object MacroValidator {
         macro.steps.forEachIndexed { index, step ->
             validateStep(step, "Ação ${index + 1}")?.let { return it }
         }
-        return Result.Ok
+        return if (warning != null) Result.Warn(warning) else Result.Ok
     }
 
     private fun validateStep(step: Step, label: String): Result? {

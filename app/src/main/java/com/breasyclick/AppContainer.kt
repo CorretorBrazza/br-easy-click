@@ -75,6 +75,14 @@ class AppContainer(context: Context) {
         },
         notifier = { title, message, importance ->
             try {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        appContext,
+                        android.Manifest.permission.POST_NOTIFICATIONS
+                    ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    return@AutomationEngine
+                }
                 val nm = appContext.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
                 val channelId = if (importance == "high") "breasyclick_alert_high" else "breasyclick_alert_low"
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -83,7 +91,7 @@ class AppContainer(context: Context) {
                     nm.createNotificationChannel(ch)
                 }
                 val n = androidx.core.app.NotificationCompat.Builder(appContext, channelId)
-                    .setSmallIcon(com.breasyclick.R.mipmap.ic_launcher)
+                    .setSmallIcon(com.breasyclick.R.drawable.ic_stat_breasyclick)
                     .setContentTitle(title)
                     .setContentText(message)
                     .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(message))
