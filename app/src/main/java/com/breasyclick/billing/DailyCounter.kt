@@ -15,7 +15,15 @@ object Limits {
     const val MAX_REWARDS_PER_DAY = 2
 }
 
-class DailyCounter(ctx: Context) {
+/** Projeção da cota diária usada pelo motor (permite testes JVM sem Android). */
+interface ExecutionCounter {
+    fun remainingToday(plan: Plan): Int
+    fun canWatchReward(plan: Plan): Boolean
+    fun canExecute(plan: Plan): Boolean
+    fun tryConsume(plan: Plan): Boolean
+}
+
+class DailyCounter(ctx: Context) : ExecutionCounter {
     private val prefs = ctx.getSharedPreferences("breasyclick_daily", Context.MODE_PRIVATE)
     private val kDate = "date"
     private val kUsed = "used"
@@ -46,18 +54,18 @@ class DailyCounter(ctx: Context) {
     fun dailyCap(plan: Plan): Int = if (plan == Plan.PRO || plan == Plan.PLUS) Int.MAX_VALUE
     else Limits.FREE_BASE_EXECUTIONS + videosWatched() * Limits.REWARD_EXECUTIONS
 
-    fun remainingToday(plan: Plan): Int = (dailyCap(plan) - executionsUsed()).coerceAtLeast(0)
+    override fun remainingToday(plan: Plan): Int = (dailyCap(plan) - executionsUsed()).coerceAtLeast(0)
 
-    fun canExecute(plan: Plan): Boolean = remainingToday(plan) > 0
+    override fun canExecute(plan: Plan): Boolean = remainingToday(plan) > 0
 
     /** Consome 1 execução. Chamar apenas quando a execução realmente vai iniciar. */
-    fun tryConsume(plan: Plan): Boolean {
+    override fun tryConsume(plan: Plan): Boolean {
         if (!canExecute(plan)) return false
         prefs.edit().putInt(kUsed, executionsUsed() + 1).apply()
         return true
     }
 
-    fun canWatchReward(plan: Plan): Boolean =
+    override fun canWatchReward(plan: Plan): Boolean =
         plan == Plan.FREE && videosWatched() < Limits.MAX_REWARDS_PER_DAY
 
     /** Chamar somente após recompensa confirmada (MVP: onUserEarnedReward client-side). */

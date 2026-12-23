@@ -1,10 +1,9 @@
-package com.breasyclick.util
+﻿package com.breasyclick.util
 
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import com.breasyclick.model.Action
 import com.breasyclick.model.Branch
 import com.breasyclick.model.Condition
+import com.breasyclick.model.LoopMode
 import com.breasyclick.model.Macro
 import com.breasyclick.model.RepeatPolicy
 import com.breasyclick.model.Step
@@ -14,6 +13,8 @@ import com.breasyclick.model.Trigger
 object MacroValidator {
 
     private const val MAX_WAIT_MS = 10 * 60 * 1000L
+    private const val MAX_LOOP_TIMEOUT_MS = 24 * 60 * 60 * 1000L
+    private const val MAX_LOOP_ITERATIONS = 10_000
 
     /** Tempo total de uma rotina "por X tempo": de 1 segundo a 24 horas. */
     const val MIN_DURATION_MS = 1_000L
@@ -25,7 +26,7 @@ object MacroValidator {
         data class Error(val reason: String) : Result()
     }
 
-    fun validate(macro: Macro, pm: PackageManager): Result {
+    fun validate(macro: Macro, pm: android.content.pm.PackageManager): Result {
         if (macro.name.isBlank()) return Result.Error("Dê um nome para a rotina")
         if (macro.targetPackage.isBlank()) return Result.Error("Escolha o aplicativo da rotina")
         if (macro.targetPackage == "com.breasyclick") {
@@ -35,14 +36,14 @@ object MacroValidator {
         val pkgInfo = try {
             @Suppress("DEPRECATION")
             pm.getApplicationInfo(macro.targetPackage, 0)
-        } catch (_: PackageManager.NameNotFoundException) {
+        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
             return Result.Error("O aplicativo escolhido não está instalado")
         }
         var warning: String? = null
         when (pkgInfo.category) {
-            ApplicationInfo.CATEGORY_GAME ->
+            android.content.pm.ApplicationInfo.CATEGORY_GAME ->
                 return Result.Error("O BR Easy Click não é destinado a jogos")
-            ApplicationInfo.CATEGORY_UNDEFINED ->
+            android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED ->
                 warning = "Não foi possível confirmar que este app não é um jogo"
             else -> Unit
         }
@@ -68,12 +69,12 @@ object MacroValidator {
         }
 
         macro.steps.forEachIndexed { index, step ->
-            validateStep(step, "Ação ${index + 1}")?.let { return it }
+            validateStep(step, "Ação ${index + 1}", inLoop = false, totalTopSteps = macro.steps.size)?.let { return it }
         }
         return if (warning != null) Result.Warn(warning) else Result.Ok
     }
 
-    private fun validateStep(step: Step, label: String): Result? {
+    private fun validateStep(step: Step, label: String, inLoop: Boolean, totalTopSteps: Int): Result? {
         validateCondition(step.condition, label)?.let { return it }
 
         when (val action = step.action) {
@@ -110,12 +111,40 @@ object MacroValidator {
                     return Result.Error("$label: tempo de espera da condição inválido")
                 }
                 action.branches.forEachIndexed { branchIndex, branch ->
-                    validateBranch(branch, "$label, regra ${branchIndex + 1}")?.let { return it }
+                    validateBranch(branch, "$label, regra ${branchIndex + 1}", inLoop, totalTopSteps)?.let { return it }
                 }
                 action.elseSteps.forEachIndexed { elseIndex, elseStep ->
-                    validateStep(elseStep, "$label, senão ${elseIndex + 1}")?.let { return it }
+                    validateStep(elseStep, "$label, senão ${elseIndex + 1}", inLoop, totalTopSteps)?.let { return it }
                 }
             }
+
+            is Action.Loop -> {
+                if (action.body.isEmpty()) return Result.Error("$label: o loop não tem ações dentro")
+                if (action.mode == LoopMode.UNTIL || action.mode == LoopMode.WHILE) {
+                    validateCondition(action.condition, "$label, condição do loop")?.let { return it }
+                    if (action.condition == Condition.None) {
+                        return Result.Error("$label: defina a condição do loop")
+                    }
+                }
+                if (action.mode == LoopMode.DURATION && action.timeoutMs <= 0) {
+                    return Result.Error("$label: informe a duração do loop")
+                }
+                if (action.mode == LoopMode.TIMES && action.times <= 0) {
+                    return Result.Error("$label: a quantidade de repetições deve ser maior que zero")
+                }
+                if (action.timeoutMs < 0 || action.timeoutMs > MAX_LOOP_TIMEOUT_MS) {
+                    return Result.Error("$label: tempo limite do loop inválido")
+                }
+                if (action.maxIterations < 0 || action.maxIterations > MAX_LOOP_ITERATIONS) {
+                    return Result.Error("$label: limite de tentativas inválido")
+                }
+                action.body.forEachIndexed { bodyIndex, bodyStep ->
+                    validateStep(bodyStep, "$label, dentro do loop ${bodyIndex + 1}", true, totalTopSteps)?.let { return it }
+                }
+            }
+
+            Action.BreakLoop -> if (!inLoop) return Result.Error("$label: \"Sair do loop\" só funciona dentro de um loop")
+            Action.ContinueLoop -> if (!inLoop) return Result.Error("$label: \"Próxima tentativa\" só funciona dentro de um loop")
 
             is Action.GetText -> {
                 if (action.query.value.isBlank() && action.regex.isNullOrBlank()) {
@@ -151,8 +180,8 @@ object MacroValidator {
             }
 
             Action.Stop, Action.GoToStart -> Unit
-            is Action.GoToStep -> if (action.stepIndex < 0) {
-                return Result.Error("$label: passo de destino inválido")
+            is Action.GoToStep -> if (action.stepIndex !in 0 until totalTopSteps) {
+                return Result.Error("$label: passo de destino inexistente")
             }
         }
 
@@ -163,10 +192,10 @@ object MacroValidator {
         return null
     }
 
-    private fun validateBranch(branch: Branch, label: String): Result? {
+    private fun validateBranch(branch: Branch, label: String, inLoop: Boolean, totalTopSteps: Int): Result? {
         validateCondition(branch.condition, label)?.let { return it }
         branch.steps.forEachIndexed { index, step ->
-            validateStep(step, "$label, ação ${index + 1}")?.let { return it }
+            validateStep(step, "$label, ação ${index + 1}", inLoop, totalTopSteps)?.let { return it }
         }
         return null
     }

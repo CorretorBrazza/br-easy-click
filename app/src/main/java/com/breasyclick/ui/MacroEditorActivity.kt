@@ -69,9 +69,13 @@ class MacroEditorActivity : AppCompatActivity() {
         val name: String?
     )
 
+    private sealed class CaptureScope {
+        data class Rule(val edit: RuleEdit, val target: RuleEditorDialog.CaptureTarget) : CaptureScope()
+        data class LoopBody(val stepId: String, val loop: Action.Loop) : CaptureScope()
+    }
+
     private data class CaptureState(
-        val edit: RuleEdit,
-        val target: RuleEditorDialog.CaptureTarget,
+        val scope: CaptureScope,
         val knownIds: Set<String>
     )
 
@@ -239,8 +243,13 @@ class MacroEditorActivity : AppCompatActivity() {
             when (row) {
                 is StepTree.Row.Header -> {
                     val isElse = row.branchIndex == null
+                    val isLoop = row.branchIndex == -1
                     val badge = TextView(this).apply {
-                        text = if (isElse) "✕ SENÃO" else "✓ ${row.label.uppercase()}"
+                        text = when {
+                            isElse -> "✕ SENÃO"
+                            isLoop -> "↻ ${row.label.uppercase()}"
+                            else -> "✓ ${row.label.uppercase()}"
+                        }
                         textSize = 11.5f
                         setTypeface(typeface, Typeface.BOLD)
                         setTextColor(
@@ -299,7 +308,11 @@ class MacroEditorActivity : AppCompatActivity() {
                     item.findViewById<TextView>(R.id.txtStepDetail).text = StepDescriber.describe(step)
 
                     val edit = item.findViewById<Button>(R.id.btnEditStep)
-                    edit.text = if (step.action is Action.IfElse) "Editar regra" else "Editar"
+                    edit.text = when (step.action) {
+                        is Action.IfElse -> "Editar regra"
+                        is Action.Loop -> "Editar repetição"
+                        else -> "Editar"
+                    }
                     edit.setOnClickListener {
                         openStepMenu(row.path, step)
                     }
@@ -330,6 +343,8 @@ class MacroEditorActivity : AppCompatActivity() {
         is Action.Global -> Triple("BOTÃO", R.drawable.bg_pill_blue, R.color.brand_primary_dark)
         is Action.Wait, is Action.WaitText -> Triple("ESPERA", R.drawable.bg_banner_warning, R.color.warning_text)
         is Action.IfElse -> Triple("SE / SENÃO", R.drawable.bg_pill_green, R.color.success_text)
+        is Action.Loop -> Triple("REPETIR", R.drawable.bg_pill_green, R.color.success_text)
+        Action.BreakLoop, Action.ContinueLoop -> Triple("LOOP", R.drawable.bg_banner_warning, R.color.warning_text)
         is Action.GetText -> Triple("LER TELA", R.drawable.bg_pill_green, R.color.success_text)
         is Action.SetVariable -> Triple("VARIÁVEL", R.drawable.bg_pill_green, R.color.success_text)
         is Action.GoToStep -> Triple("IR P/ PASSO", R.drawable.bg_banner_warning, R.color.warning_text)
@@ -350,7 +365,8 @@ class MacroEditorActivity : AppCompatActivity() {
             ActionPicker.Options(
                 canCapture = path.depth == 1,
                 canMoveUp = path.index > 0,
-                canMoveDown = path.index < count - 1
+                canMoveDown = path.index < count - 1,
+                inLoop = path.locations.any { it.owner is StepTree.Owner.LoopBody }
             )
         ) { result ->
             when (result) {
@@ -360,6 +376,7 @@ class MacroEditorActivity : AppCompatActivity() {
                 is StepEdit.Capture -> captureForStep(step.id)
 
                 StepEdit.OpenRule -> openRuleEditor(step.id)
+                StepEdit.OpenLoop -> openLoopEditor(step.id)
 
                 StepEdit.MoveUp -> draftStore.moveAt(path, -1)
                 StepEdit.MoveDown -> draftStore.moveAt(path, 1)
@@ -369,11 +386,10 @@ class MacroEditorActivity : AppCompatActivity() {
     }
 
     private fun confirmRemoveStep(path: StepTree.Path, step: Step) {
-        val nested = (step.action as? Action.IfElse)?.let {
-            StepTree.flattenSteps(listOf(step)).size - 1
-        } ?: 0
+        val isBlock = step.action is Action.IfElse || step.action is Action.Loop
+        val nested = if (isBlock) StepTree.flattenSteps(listOf(step)).size - 1 else 0
         val message = if (nested > 0) {
-            "${StepDescriber.describe(step)}\n\nTambém remove as $nested ação(ões) de dentro da regra."
+            "${StepDescriber.describe(step)}\n\nTambém remove as $nested ação(ões) de dentro do bloco."
         } else {
             StepDescriber.describe(step)
         }
@@ -386,18 +402,50 @@ class MacroEditorActivity : AppCompatActivity() {
 
     private fun openRuleEditor(stepId: String) {
         val steps = draftStore.draft()?.steps.orEmpty()
-        val (step, _) = StepTree.findWithPath(steps, stepId) ?: return
+        val step = StepTree.findById(steps, stepId) ?: return
         val rule = step.action as? Action.IfElse ?: return
         showRuleEditor(RuleEdit(stepId = step.id, isNew = false, rule = rule, name = step.name))
     }
 
     private fun createRule() {
         // 15 s de espera padrão: evita que o "senão" dispare antes do texto aparecer.
-        // Pode ser mudado em Opções avançadas.
         val initialRule = Action.IfElse(waitMs = 15_000L)
-        val step = Step(action = initialRule)
-        draftStore.add(step)
-        showRuleEditor(RuleEdit(stepId = step.id, isNew = true, rule = initialRule, name = null))
+        showRuleEditor(RuleEdit(stepId = java.util.UUID.randomUUID().toString(), isNew = true, rule = initialRule, name = null))
+    }
+
+    private fun openLoopEditor(stepId: String) {
+        val step = StepTree.findById(draftStore.draft()?.steps.orEmpty(), stepId) ?: return
+        val loop = step.action as? Action.Loop ?: return
+        showLoopWizard(stepId, loop, isNew = false)
+    }
+
+    private fun createLoop() {
+        showLoopWizard(java.util.UUID.randomUUID().toString(), Action.Loop(), isNew = true)
+    }
+
+    /** Assistente de loop com captura de ponto suportada dentro do corpo. */
+    private fun showLoopWizard(stepId: String, initial: Action.Loop, isNew: Boolean) {
+        fun save(loop: Action.Loop) {
+            val step = Step(id = stepId, name = StepDescriber.defaultName(loop), action = loop)
+            val exists = StepTree.pathOf(draftStore.draft()?.steps.orEmpty(), stepId) != null
+            if (exists) draftStore.update(stepId) { step } else draftStore.add(step)
+        }
+        LoopWizard.show(
+            activity = this,
+            canCapture = true,
+            initial = initial,
+            onCaptureRequested = { partial ->
+                save(partial)
+                captureSession = CaptureState(
+                    scope = CaptureScope.LoopBody(stepId, partial),
+                    knownIds = draftStore.draft()?.steps?.map { it.id }?.toSet().orEmpty()
+                )
+                startCaptureForRule()
+            }
+        ) { updated ->
+            save(updated)
+            BigDialogs.toast(this, if (isNew) "Repetição adicionada." else "Repetição salva.")
+        }
     }
 
     private fun showRuleEditor(edit: RuleEdit) {
@@ -413,8 +461,7 @@ class MacroEditorActivity : AppCompatActivity() {
             onCaptureRequested = { rule, name, target ->
                 apply(rule, name)
                 captureSession = CaptureState(
-                    edit = edit.copy(rule = rule, name = name),
-                    target = target,
+                    scope = CaptureScope.Rule(edit.copy(rule = rule, name = name), target),
                     knownIds = draftStore.draft()?.steps?.map { it.id }?.toSet().orEmpty()
                 )
                 startCaptureForRule()
@@ -428,7 +475,7 @@ class MacroEditorActivity : AppCompatActivity() {
             },
             onClosed = {
                 // Regra nova que ficou vazia não deve ocupar espaço na rotina.
-                val step = StepTree.find(draftStore.draft()?.steps.orEmpty(), edit.stepId)
+                val step = StepTree.findById(draftStore.draft()?.steps.orEmpty(), edit.stepId)
                 val current = step?.action as? Action.IfElse
                 val empty = current == null ||
                     (current.branches.isEmpty() && current.elseSteps.isEmpty())
@@ -496,48 +543,63 @@ class MacroEditorActivity : AppCompatActivity() {
             step.copy(name = step.name ?: StepDescriber.defaultName(step.action))
         }
 
-        var rule = capture.edit.rule
-        when (val target = capture.target) {
-            is RuleEditorDialog.CaptureTarget.NewActions -> {
-                if (taps.isNotEmpty()) {
-                    rule = target.section.replaceActions(
-                        rule,
-                        target.section.actions(rule) + taps
-                    )
+        when (val scope = capture.scope) {
+            is CaptureScope.LoopBody -> {
+                val updated = scope.loop.copy(body = scope.loop.body + taps)
+                val exists = StepTree.pathOf(draft, scope.stepId) != null
+                val step = Step(id = scope.stepId, name = StepDescriber.defaultName(updated), action = updated)
+                if (exists) draftStore.update(scope.stepId) { step } else draftStore.add(step)
+                if (taps.isEmpty()) {
+                    BigDialogs.toast(this, "Nenhum ponto marcado. A repetição continua como estava.")
                 }
+                showLoopWizard(scope.stepId, updated, isNew = false)
             }
 
-            is RuleEditorDialog.CaptureTarget.MovePoint -> {
-                val tap = taps.firstOrNull()?.action as? Action.TapPoint
-                if (taps.size > 1) {
-                    BigDialogs.toast(this, "Usei o primeiro ponto marcado para reposicionar.")
-                }
-                if (tap != null) {
-                    rule = target.section.replaceActions(
-                        rule,
-                        target.section.actions(rule).map {
-                            if (it.id == target.stepId) {
-                                val current = it.action as? Action.TapPoint
-                                if (current != null) {
-                                    it.copy(action = current.copy(xPct = tap.xPct, yPct = tap.yPct))
-                                } else {
-                                    it
-                                }
-                            } else {
-                                it
-                            }
+            is CaptureScope.Rule -> {
+                var rule = scope.edit.rule
+                when (val target = scope.target) {
+                    is RuleEditorDialog.CaptureTarget.NewActions -> {
+                        if (taps.isNotEmpty()) {
+                            rule = target.section.replaceActions(
+                                rule,
+                                target.section.actions(rule) + taps
+                            )
                         }
-                    )
+                    }
+
+                    is RuleEditorDialog.CaptureTarget.MovePoint -> {
+                        val tap = taps.firstOrNull()?.action as? Action.TapPoint
+                        if (taps.size > 1) {
+                            BigDialogs.toast(this, "Usei o primeiro ponto marcado para reposicionar.")
+                        }
+                        if (tap != null) {
+                            rule = target.section.replaceActions(
+                                rule,
+                                target.section.actions(rule).map {
+                                    if (it.id == target.stepId) {
+                                        val current = it.action as? Action.TapPoint
+                                        if (current != null) {
+                                            it.copy(action = current.copy(xPct = tap.xPct, yPct = tap.yPct))
+                                        } else {
+                                            it
+                                        }
+                                    } else {
+                                        it
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                val reopened = scope.edit.copy(rule = rule)
+                // Grava já a versão com o ponto capturado: fechar o diálogo não perde nada.
+                applyRule(reopened.stepId, rule, reopened.name)
+                showRuleEditor(reopened)
+                if (taps.isEmpty()) {
+                    BigDialogs.toast(this, "Nenhum ponto marcado. A regra continua como estava.")
                 }
             }
-        }
-
-        val reopened = capture.edit.copy(rule = rule)
-        // Grava já a versão com o ponto capturado: fechar o diálogo não perde nada.
-        applyRule(reopened.stepId, rule, reopened.name)
-        showRuleEditor(reopened)
-        if (taps.isEmpty()) {
-            BigDialogs.toast(this, "Nenhum ponto marcado. A regra continua como estava.")
         }
     }
 
@@ -558,7 +620,10 @@ class MacroEditorActivity : AppCompatActivity() {
                 BigDialogs.Choice("Deslizar a tela", "Rolar para cima, baixo ou para os lados") {
                     ActionPicker.chooseSwipe(this) { addNewAction(it) }
                 },
-                BigDialogs.Choice("Quando acontecer algo...", "Só fazer se um texto aparecer (ou sumir)") {
+                BigDialogs.Choice("Repetir até uma condição...", "Loop até aparecer/sumir texto ou N vezes") {
+                    createLoop()
+                },
+                BigDialogs.Choice("Quando acontecer algo...", "Se/Senão: só fazer se um texto aparecer (ou sumir)") {
                     createRule()
                 },
                 BigDialogs.Choice("Mais opções", "Esperar texto, botão do celular, parar...") {
@@ -578,12 +643,6 @@ class MacroEditorActivity : AppCompatActivity() {
                 },
                 BigDialogs.Choice("Botão do celular", "Voltar, tela inicial ou notificações") {
                     ActionPicker.chooseGlobal(this) { addNewAction(it) }
-                },
-                BigDialogs.Choice("Ir para o passo...", "Pula direto para um passo (ex.: Passo 4)") {
-                    ActionPicker.promptGoToStep(this) { addNewAction(it) }
-                },
-                BigDialogs.Choice("Voltar ao início", "Recomeça a rotina do passo 1") {
-                    addNewAction(Action.GoToStart)
                 },
                 BigDialogs.Choice("Parar a rotina", "Termina tudo na hora") {
                     addNewAction(Action.Stop)

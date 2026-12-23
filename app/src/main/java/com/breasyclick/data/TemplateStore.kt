@@ -213,6 +213,7 @@ class TemplateStore(
                     elseSteps = stripBlankHttp(action.elseSteps)
                 )
             )
+            action is Action.Loop -> step.copy(action = action.copy(body = stripBlankHttp(action.body)))
             else -> step
         }
     }

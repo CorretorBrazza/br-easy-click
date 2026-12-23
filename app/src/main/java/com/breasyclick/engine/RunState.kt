@@ -1,4 +1,4 @@
-package com.breasyclick.engine
+﻿package com.breasyclick.engine
 
 sealed class StartResult {
     data object Started : StartResult()
@@ -17,7 +17,8 @@ sealed class RunState {
         val macroId: String,
         val stepIndex: Int,
         val phase: Phase,
-        val iteration: Int
+        val iteration: Int,
+        val stepLabel: String = ""
     ) : RunState() {
         enum class Phase { WAITING_TARGET_FOREGROUND, WAITING_CONDITION, EXECUTING_ACTION, POST_DELAY }
     }
@@ -27,9 +28,10 @@ sealed class RunState {
     data class Stopped(val macroId: String) : RunState()
 
     sealed class Error : RunState() {
-        data class Timeout(val macroId: String, val stepIndex: Int) : Error()
+        data class Timeout(val macroId: String, val stepIndex: Int, val stepLabel: String = "") : Error()
         data class ServiceLost(val macroId: String) : Error()
-        data class GestureFailed(val macroId: String, val stepIndex: Int, val reason: String) : Error()
+        data class GestureFailed(val macroId: String, val stepIndex: Int, val reason: String, val stepLabel: String = "") : Error()
         data class TargetNotForeground(val macroId: String) : Error()
+        data class AccessibilityLost(val macroId: String) : Error()
     }
 }

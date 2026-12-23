@@ -1,4 +1,4 @@
-package com.breasyclick.model
+﻿package com.breasyclick.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -90,6 +90,20 @@ sealed class Condition {
 }
 
 @Serializable
+enum class LoopMode {
+    /** Repete até a condição ficar verdadeira (para quando acontecer). */
+    UNTIL,
+    /** Repete enquanto a condição for verdadeira. */
+    WHILE,
+    /** Repete N vezes. */
+    TIMES,
+    /** Repete por tempo. */
+    DURATION,
+    /** Repete sem fim (usa limite de segurança). */
+    FOREVER
+}
+
+@Serializable
 sealed class Action {
     @Serializable
     @SerialName("tap_point")
@@ -130,6 +144,33 @@ sealed class Action {
         /** Quanto esperar (ms) por alguma condição antes de seguir para o "senão". 0 = checar na hora. */
         val waitMs: Long = 0
     ) : Action()
+
+    /** Loop estruturado: avalia condição/contador antes de cada tentativa. */
+    @Serializable
+    @SerialName("loop")
+    data class Loop(
+        val mode: LoopMode = LoopMode.UNTIL,
+        val condition: Condition = Condition.None,
+        val body: List<Step> = emptyList(),
+        /** Intervalo entre tentativas (ms). 0 usa o intervalo da rotina. */
+        val intervalMs: Long = 0L,
+        /** Limite de segurança de iterações (0 = automático). */
+        val maxIterations: Int = 0,
+        /** Tempo limite total (ms) para UNTIL/WHILE/DURATION; 0 = automático. */
+        val timeoutMs: Long = 0L,
+        /** Para TIMES. */
+        val times: Int = 1
+    ) : Action()
+
+    /** Sai do loop atual. */
+    @Serializable
+    @SerialName("break_loop")
+    data object BreakLoop : Action()
+
+    /** Vai para a próxima iteração do loop atual. */
+    @Serializable
+    @SerialName("continue_loop")
+    data object ContinueLoop : Action()
 
     /** Lê texto da tela (acessibilidade) e salva em variáveis. Suporta regex com grupos de captura. */
     @Serializable
@@ -192,12 +233,12 @@ sealed class Action {
     @SerialName("stop")
     data object Stop : Action()
 
-    /** Volta para a primeira ação da rotina. */
+    /** Volta para a primeira ação da rotina. Legado (não é criado pela UI nova). */
     @Serializable
     @SerialName("go_start")
     data object GoToStart : Action()
 
-    /** Pula diretamente para um passo específico (índice 0-based). */
+    /** Pula diretamente para um passo específico (índice 0-based). Legado. */
     @Serializable
     @SerialName("go_step")
     data class GoToStep(val stepIndex: Int) : Action()

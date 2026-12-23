@@ -5,9 +5,9 @@ import com.breasyclick.model.Action
 import com.breasyclick.model.GlobalKind
 import com.breasyclick.service.AutomationBridge
 import com.breasyclick.service.GestureResult
-import com.breasyclick.util.ScreenMetrics
+import com.breasyclick.util.ScreenProvider
 
-class GestureExecutor(private val screen: ScreenMetrics) {
+class GestureExecutor(private val screen: ScreenProvider) {
 
     suspend fun execute(bridge: AutomationBridge, action: Action): GestureResult {
         val w = screen.width()
@@ -48,12 +48,12 @@ class GestureExecutor(private val screen: ScreenMetrics) {
                 else GestureResult.Failed("ação global recusada pelo sistema")
             }
 
-            is Action.IfElse -> GestureResult.Success
-
             // Essas ações são tratadas pelo AutomationEngine.
             is Action.Wait, is Action.WaitText, is Action.GetText, is Action.SetVariable,
             is Action.LaunchApp, is Action.HttpRequest, is Action.Notify, is Action.StartRoutine,
-            Action.Stop, Action.GoToStart, is Action.GoToStep -> GestureResult.Success
+            Action.Stop, Action.GoToStart, is Action.GoToStep,
+            Action.BreakLoop, Action.ContinueLoop,
+            is Action.IfElse, is Action.Loop -> GestureResult.Success
         }
     }
 }

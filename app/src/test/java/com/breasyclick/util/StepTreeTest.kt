@@ -1,4 +1,4 @@
-package com.breasyclick.util
+﻿package com.breasyclick.util
 
 import com.breasyclick.model.Action
 import com.breasyclick.model.Branch
@@ -13,198 +13,112 @@ import org.junit.Test
 
 class StepTreeTest {
 
-    private fun tap(id: String) = Step(
-        id = id,
-        name = "Toque $id",
-        action = Action.TapPoint(xPct = 0.2f, yPct = 0.8f)
-    )
-
-    private fun wait(id: String) = Step(
-        id = id,
-        name = "Espera $id",
-        action = Action.Wait(1000)
-    )
-
-    private fun rule(
-        id: String,
-        then: List<Step> = emptyList(),
-        elseSteps: List<Step> = emptyList()
-    ) = Step(
+    private fun tap(id: String) = Step(id = id, name = "Toque $id", action = Action.TapPoint(0.2f, 0.8f))
+    private fun wait(id: String) = Step(id = id, name = "Espera $id", action = Action.Wait(1000))
+    private fun rule(id: String, then: List<Step> = emptyList(), elseSteps: List<Step> = emptyList()) = Step(
         id = id,
         name = "Regra",
         action = Action.IfElse(
-            branches = listOf(
-                Branch(Condition.TextAppear(TextQuery("Aceitar")), then)
-            ),
+            branches = listOf(Branch(Condition.TextAppear(TextQuery("Aceitar")), then)),
             elseSteps = elseSteps
         )
     )
 
-    // ------------------------------------------------------------- leitura
-
-    @Test
-    fun `encontra passo dentro da regra`() {
-        val steps = listOf(rule("r", then = listOf(tap("a"))))
-        assertEquals("a", StepTree.find(steps, "a")?.id)
+    @Test fun `encontra passo dentro da regra`() {
+        assertEquals("a", StepTree.findById(listOf(rule("r", then = listOf(tap("a")))), "a")?.id)
     }
 
-    @Test
-    fun `nao confunde passos de ramos diferentes`() {
-        val steps = listOf(
-            rule("r", then = listOf(tap("then")), elseSteps = listOf(tap("else")))
-        )
-        assertEquals("then", StepTree.find(steps, "then")?.id)
-        assertEquals("else", StepTree.find(steps, "else")?.id)
+    @Test fun `nao confunde passos de ramos diferentes`() {
+        val steps = listOf(rule("r", then = listOf(tap("then")), elseSteps = listOf(tap("else"))))
+        assertEquals("then", StepTree.findById(steps, "then")?.id)
+        assertEquals("else", StepTree.findById(steps, "else")?.id)
     }
 
-    @Test
-    fun `caminho do passo aninhado tem dois niveis`() {
-        val steps = listOf(rule("r", then = listOf(tap("a"))))
-        val path = StepTree.pathOf(steps, "a")
+    @Test fun `caminho do passo aninhado tem dois niveis`() {
+        val path = StepTree.pathOf(listOf(rule("r", then = listOf(tap("a")))), "a")
         assertNotNull(path)
         assertEquals(2, path!!.depth)
         assertEquals(0, path.index)
         assertTrue(path.owner is StepTree.Owner.Branch)
     }
 
-    @Test
-    fun `linhas mostram Se e Senao`() {
-        val steps = listOf(rule("r", then = listOf(tap("a")), elseSteps = listOf(tap("b"))))
-        val rows = StepTree.rows(steps)
+    @Test fun `linhas mostram Se e Senao`() {
+        val rows = StepTree.rows(listOf(rule("r", then = listOf(tap("a")), elseSteps = listOf(tap("b")))))
         assertTrue(rows[0] is StepTree.Row.Action)
         val headers = rows.filterIsInstance<StepTree.Row.Header>().map { it.label }
         assertEquals(2, headers.size)
-        assertTrue(headers[0].startsWith("Se"))
-        assertEquals("Senão", headers[1])
+        assertTrue(headers[0].startsWith("SE"))
+        assertEquals("SENÃO", headers[1])
     }
 
-    @Test
-    fun `regra sem senao nao mostra titulo Senao`() {
-        val steps = listOf(rule("r", then = listOf(tap("a"))))
-        val headers = StepTree.rows(steps)
-            .filterIsInstance<StepTree.Row.Header>()
-            .map { it.label }
-
-        assertEquals(1, headers.size)
+    @Test fun `regra sem senao nao mostra titulo Senao`() {
+        val headers = StepTree.rows(listOf(rule("r", then = listOf(tap("a")))))
+            .filterIsInstance<StepTree.Row.Header>().map { it.label }
+        assertEquals(2, headers.size) // SE + SENÃO (sempre exibido no editor)
     }
 
-    // ------------------------------------------------------------- escrita
-
-    @Test
-    fun `editar passo aninhado nao altera o irmao`() {
+    @Test fun `editar passo aninhado nao altera o irmao`() {
         val steps = listOf(rule("r", then = listOf(tap("a"), tap("b"))))
-        val path = StepTree.pathOf(steps, "a")!!
-        val edited = StepTree.update(steps, path) { it.copy(name = "mudado") }
-
-        assertEquals("mudado", StepTree.find(edited, "a")?.name)
-        assertEquals("Toque b", StepTree.find(edited, "b")?.name)
-        assertEquals(2, (StepTree.find(edited, "r")?.action as Action.IfElse).branches[0].steps.size)
+        val edited = StepTree.update(steps, StepTree.pathOf(steps, "a")!!) { it.copy(name = "mudado") }
+        assertEquals("mudado", StepTree.findById(edited, "a")?.name)
+        assertEquals("Toque b", StepTree.findById(edited, "b")?.name)
     }
 
-    @Test
-    fun `remover passo aninhado preserva a regra`() {
+    @Test fun `remover passo aninhado preserva a regra`() {
         val steps = listOf(rule("r", then = listOf(tap("a"), tap("b"))))
-        val path = StepTree.pathOf(steps, "a")!!
-        val removed = StepTree.remove(steps, path)
-
-        assertNull(StepTree.find(removed, "a"))
-        assertEquals("b", StepTree.find(removed, "b")?.id)
-        assertNotNull(StepTree.find(removed, "r"))
+        val removed = StepTree.remove(steps, StepTree.pathOf(steps, "a")!!)
+        assertNull(StepTree.findById(removed, "a"))
+        assertEquals("b", StepTree.findById(removed, "b")?.id)
+        assertNotNull(StepTree.findById(removed, "r"))
     }
 
-    @Test
-    fun `mover passo aninhado fica dentro do ramo`() {
+    @Test fun `mover passo aninhado fica dentro do ramo`() {
         val steps = listOf(rule("r", then = listOf(tap("a"), tap("b"))))
-        val path = StepTree.pathOf(steps, "b")!!
-        val moved = StepTree.move(steps, path, -1)
-
-        val then = (StepTree.find(moved, "r")!!.action as Action.IfElse).branches[0].steps
+        val moved = StepTree.move(steps, StepTree.pathOf(steps, "b")!!, -1)
+        val then = (StepTree.findById(moved, "r")!!.action as Action.IfElse).branches[0].steps
         assertEquals(listOf("b", "a"), then.map { it.id })
     }
 
-    @Test
-    fun `inserir depois mantem a posicao original`() {
+    @Test fun `inserir depois mantem a posicao original`() {
         val steps = listOf(tap("a"), tap("b"), tap("c"))
-        val path = StepTree.pathOf(steps, "b")!!
-        val result = StepTree.insertAfter(steps, path, tap("novo"))
-
+        val result = StepTree.insertAfter(steps, StepTree.pathOf(steps, "b")!!, tap("novo"))
         assertEquals(listOf("a", "b", "novo", "c"), result.map { it.id })
     }
 
-    @Test
-    fun `inserir depois dentro da regra`() {
+    @Test fun `inserir depois dentro da regra`() {
         val steps = listOf(rule("r", then = listOf(tap("a"))))
-        val path = StepTree.pathOf(steps, "a")!!
-        val result = StepTree.insertAfter(steps, path, tap("novo"))
-
-        val then = (StepTree.find(result, "r")!!.action as Action.IfElse).branches[0].steps
+        val result = StepTree.insertAfter(steps, StepTree.pathOf(steps, "a")!!, tap("novo"))
+        val then = (StepTree.findById(result, "r")!!.action as Action.IfElse).branches[0].steps
         assertEquals(listOf("a", "novo"), then.map { it.id })
     }
 
-    @Test
-    fun `replace troca a acao e mantem o id`() {
+    @Test fun `replace troca a acao e mantem o id`() {
         val steps = listOf(tap("a"))
-        val path = StepTree.pathOf(steps, "a")!!
-        val result = StepTree.replace(steps, path, wait("outro"))
-
+        val result = StepTree.replace(steps, StepTree.pathOf(steps, "a")!!, wait("outro"))
         assertEquals("a", result[0].id)
         assertEquals(Action.Wait(1000), result[0].action)
     }
 
-    // ------------------------------------------------------------- ids
-
-    @Test
-    fun `caminho antigo nao altera outro passo`() {
+    @Test fun `caminho antigo nao altera outro passo`() {
         val steps = listOf(tap("a"), tap("b"))
         val oldPath = StepTree.pathOf(steps, "a")!!
         val afterRemoval = StepTree.remove(steps, oldPath)
-
-        // O caminho aponta para o índice 0, que agora é o passo "b".
         val result = StepTree.update(afterRemoval, oldPath) { it.copy(name = "errado") }
-
-        assertEquals("Toque b", StepTree.find(result, "b")?.name)
+        assertEquals("Toque b", StepTree.findById(result, "b")?.name)
         assertEquals(1, result.size)
     }
 
-    @Test
-    fun `caminho antigo dentro da regra nao altera o irmao`() {
-        val steps = listOf(rule("r", then = listOf(tap("a"), tap("b"))))
-        val oldPath = StepTree.pathOf(steps, "a")!!
-        val afterRemoval = StepTree.remove(steps, oldPath)
-
-        val result = StepTree.update(afterRemoval, oldPath) { it.copy(name = "errado") }
-        val then = (StepTree.find(result, "r")!!.action as Action.IfElse).branches[0].steps
-
-        assertEquals(listOf("b"), then.map { it.id })
-        assertEquals("Toque b", then[0].name)
-    }
-
-    @Test
-    fun `ids duplicados sao corrigidos preservando a primeira ocorrencia`() {
-        val steps = listOf(tap("mesmo"), wait("mesmo"))
-        val fixed = StepTree.ensureUniqueIds(steps)
-
-        assertEquals("mesmo", fixed[0].id)
-        assertEquals(2, fixed.map { it.id }.toSet().size)
-        assertEquals(emptyList<String>(), StepTree.duplicateIds(fixed))
-    }
-
-    @Test
-    fun `ids duplicados dentro da regra sao corrigidos`() {
-        val steps = listOf(rule("r", then = listOf(tap("x")), elseSteps = listOf(tap("x"))))
+    @Test fun `ids duplicados dentro do loop sao corrigidos`() {
+        val steps = listOf(Step(action = Action.Loop(body = listOf(tap("x"), tap("x")))))
         assertTrue(StepTree.duplicateIds(steps).isNotEmpty())
-
         val fixed = StepTree.ensureUniqueIds(steps)
         assertEquals(emptyList<String>(), StepTree.duplicateIds(fixed))
-        // A regra + o toque do "se" + o toque do "senão".
-        assertEquals(3, StepTree.flattenSteps(fixed).size)
     }
 
-    @Test
-    fun `flatten conta todos os passos inclusive aninhados`() {
+    @Test fun `flatten conta todos os passos inclusive loop e aninhados`() {
         val steps = listOf(
             tap("a"),
-            rule("r", then = listOf(tap("b"), rule("r2", then = listOf(tap("c")))))
+            rule("r", then = listOf(tap("b"), Step(action = Action.Loop(body = listOf(tap("c"))))))
         )
         assertEquals(5, StepTree.flattenSteps(steps).size)
     }

@@ -621,7 +621,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderState(state: RunState): String = when (state) {
         RunState.Idle -> "Pronto"
         is RunState.Armed -> "Aguardando"
-        is RunState.Running -> "Rodando #${state.stepIndex + 1}"
+        is RunState.Running -> "Rodando: ${state.stepLabel.ifBlank { "#${state.stepIndex + 1}" }}"
         is RunState.Paused -> "Pausada"
         is RunState.Completed -> "Concluída"
         is RunState.Stopped -> "Parada"
@@ -629,6 +629,7 @@ class MainActivity : AppCompatActivity() {
         is RunState.Error.ServiceLost -> "Sem serviço"
         is RunState.Error.GestureFailed -> "Erro"
         is RunState.Error.TargetNotForeground -> "App fechado"
+        is RunState.Error.AccessibilityLost -> "Sem acessibilidade"
     }
 
     private fun isAccessibilityEnabled(): Boolean {

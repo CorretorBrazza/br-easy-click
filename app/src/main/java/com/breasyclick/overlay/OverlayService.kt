@@ -1208,9 +1208,9 @@ class OverlayService : Service() {
                         acquireWakeLock()
                         val msg = when (state.phase) {
                             RunState.Running.Phase.WAITING_TARGET_FOREGROUND -> "Aguardando o aplicativo..."
-                            RunState.Running.Phase.WAITING_CONDITION -> "Aguardando o texto..."
-                            RunState.Running.Phase.EXECUTING_ACTION -> "Executando ação ${state.stepIndex + 1}..."
-                            RunState.Running.Phase.POST_DELAY -> "Aguardando pos-delay..."
+                            RunState.Running.Phase.WAITING_CONDITION -> "Aguardando condição: ${state.stepLabel.ifBlank { "ação ${state.stepIndex + 1}" }}"
+                            RunState.Running.Phase.EXECUTING_ACTION -> "Executando ${state.stepLabel.ifBlank { "ação ${state.stepIndex + 1}" }}..."
+                            RunState.Running.Phase.POST_DELAY -> "Pausa após: ${state.stepLabel.ifBlank { "ação ${state.stepIndex + 1}" }}"
                         }
                         updateNotification(msg)
                     }
@@ -1228,8 +1228,11 @@ class OverlayService : Service() {
                         val reason = when (state) {
                             is RunState.Error.ServiceLost -> "servico de acessibilidade desconectado"
                             is RunState.Error.TargetNotForeground -> "app alvo nao esta em primeiro plano (abra o app da macro)"
-                            is RunState.Error.Timeout -> "timeout no passo ${state.stepIndex + 1}"
-                            is RunState.Error.GestureFailed -> "falha no gesto: ${state.reason}"
+                            is RunState.Error.Timeout ->
+                                "tempo esgotado em ${state.stepLabel.ifBlank { "passo ${state.stepIndex + 1}" }}"
+                            is RunState.Error.GestureFailed ->
+                                "falha em ${state.stepLabel.ifBlank { "passo ${state.stepIndex + 1}" }}: ${state.reason}"
+                            is RunState.Error.AccessibilityLost -> "serviço de acessibilidade perdido"
                         }
                         updateNotification("Erro: $reason")
                         toast("Erro: $reason")

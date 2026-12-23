@@ -175,19 +175,7 @@ class RuleEditorDialog(
                 askElseAction(condition)
             }
         }
-        choices += BigDialogs.Choice("Ir para o passo...", "Pula direto para um passo (ex.: Passo 4)") {
-            ActionPicker.promptGoToStep(activity) { action ->
-                setThenSteps(listOf(Step(name = StepDescriber.defaultName(action), action = action)))
-                render()
-                askElseAction(condition)
-            }
-        }
-        choices += BigDialogs.Choice("Voltar ao início (Passo 1)", "Recomeça do começo da rotina") {
-            setThenSteps(listOf(Step(name = "Voltar ao início", action = Action.GoToStart)))
-            render()
-            askElseAction(condition)
-        }
-        choices += BigDialogs.Choice("Outra ação...", "Esperar, deslizar, botão do celular...") {
+        choices += BigDialogs.Choice("Outra ação...", "Esperar, deslizar, repetir, botão do celular...") {
             render()
             ActionPicker.chooseAction(activity, ActionPicker.Options(canCapture = allowCapture)) { pick ->
                 when (pick) {
@@ -214,26 +202,10 @@ class RuleEditorDialog(
     private fun askElseAction(condition: Condition) {
         BigDialogs.choices(
             activity,
-            "E se o texto NÃO aparecer?",
+            "Senão (se NÃO acontecer), o que fazer?",
             listOf(
                 BigDialogs.Choice("Não fazer nada", "Segue a rotina normalmente (recomendado)") {
                     mutate { it.copy(elseSteps = emptyList()) }
-                },
-                BigDialogs.Choice("Voltar ao início (Passo 1)", "Volta para o primeiro passo da rotina") {
-                    mutate {
-                        it.copy(
-                            elseSteps = listOf(Step(name = "Voltar ao início", action = Action.GoToStart))
-                        )
-                    }
-                },
-                BigDialogs.Choice("Ir para o passo...", "Pula para outro passo (ex.: Passo 2)") {
-                    ActionPicker.promptGoToStep(activity) { action ->
-                        mutate {
-                            it.copy(
-                                elseSteps = listOf(Step(name = StepDescriber.defaultName(action), action = action))
-                            )
-                        }
-                    }
                 },
                 BigDialogs.Choice("Parar a rotina", "Encerra a rotina imediatamente") {
                     mutate {
@@ -298,7 +270,7 @@ class RuleEditorDialog(
 
         // Condição
         val condLabel = condition?.let { conditionPhrase(it) } ?: "Toque para definir"
-        body.addView(actionButton("Quando", condLabel) {
+        body.addView(actionButton("Se", condLabel) {
             promptCondition(condition) { newCondition ->
                 mutate { current ->
                     val branches = current.branches.toMutableList()
@@ -328,7 +300,7 @@ class RuleEditorDialog(
             elseSteps.size == 1 -> StepDescriber.describe(elseSteps.first())
             else -> "${elseSteps.size} ações (toque para ver)"
         }
-        body.addView(actionButton("Se não acontecer", elseLabel) {
+        body.addView(actionButton("Senão", elseLabel) {
             editElse()
         })
 
@@ -499,7 +471,7 @@ class RuleEditorDialog(
         choices += BigDialogs.Choice("＋ Adicionar ação") {
             ActionPicker.chooseAction(activity, ActionPicker.Options(canCapture = allowCapture)) { pick ->
                 when (pick) {
-                    is ActionPick.Chosen -> setSteps(section, StepTree.append(stepsOf(section), Step(name = StepDescriber.defaultName(pick.action), action = pick.action)))
+                    is ActionPick.Chosen -> setSteps(section, stepsOf(section) + Step(name = StepDescriber.defaultName(pick.action), action = pick.action))
                     ActionPick.CaptureTap -> requestCapture(CaptureTarget.NewActions(section))
                 }
             }
@@ -521,7 +493,8 @@ class RuleEditorDialog(
             ActionPicker.Options(
                 canCapture = allowCapture,
                 canMoveUp = position > 0,
-                canMoveDown = position < total - 1
+                canMoveDown = position < total - 1,
+                inLoop = false
             )
         ) { result ->
             when (result) {
@@ -532,6 +505,8 @@ class RuleEditorDialog(
                     requestCapture(CaptureTarget.MovePoint(section, step.id))
 
                 StepEdit.OpenRule -> openNestedRule(section, step)
+
+                StepEdit.OpenLoop -> openNestedLoop(section, step)
 
                 StepEdit.MoveUp -> moveStep(section, step.id, -1)
                 StepEdit.MoveDown -> moveStep(section, step.id, 1)
@@ -571,6 +546,19 @@ class RuleEditorDialog(
                 )
             }
         ).show()
+    }
+
+    /** Loop dentro de regra: abre o assistente em cima, sem perder a regra. */
+    private fun openNestedLoop(section: Section, step: Step) {
+        val nested = step.action as? Action.Loop ?: return
+        LoopWizard.show(activity, canCapture = false, initial = nested) { updated ->
+            setSteps(
+                section,
+                stepsOf(section).map {
+                    if (it.id == step.id) it.copy(name = StepDescriber.defaultName(updated), action = updated) else it
+                }
+            )
+        }
     }
 
     // ---------------------------------------------------------------- condição
@@ -737,8 +725,7 @@ class RuleEditorDialog(
 
     // ---------------------------------------------------------------- helpers
 
-    private fun defaultName(current: Action.IfElse): String =
-        StepDescriber.describeRuleTitle(current)
+    private fun defaultName(current: Action.IfElse): String = "Se / Senão"
 
         private fun conditionText(condition: Condition?): String = when (condition) {
         is Condition.TextAppear -> condition.query.value
@@ -751,7 +738,7 @@ class RuleEditorDialog(
         is Condition.TextAppear -> "Aparecer o texto \"${condition.query.value}\""
         is Condition.TextDisappear -> "Sumir o texto \"${condition.query.value}\""
         is Condition.Delay -> "Esperar ${condition.ms / 1000}s"
-        is Condition.Compare -> StepDescriber.describeCompare(condition)
+        is Condition.Compare -> StepDescriber.describeCondition(condition).orEmpty()
         Condition.None -> "Sempre"
     }
 
@@ -769,7 +756,7 @@ class RuleEditorDialog(
             else -> "${rule.elseSteps.size} ações"
         }
         val extra = if (rule.branches.size > 1) "\n(+ ${rule.branches.size - 1} outra(s) condição(ões))" else ""
-        return "Quando: $cond\nEntão: $thenText\nSe não: $elseText$extra"
+        return "Se: $cond\nEntão: $thenText\nSenão: $elseText$extra"
     }
 
     private fun isComplex(r: Action.IfElse): Boolean {
@@ -777,7 +764,9 @@ class RuleEditorDialog(
         if ((r.branches.firstOrNull()?.steps?.size ?: 0) > 1) return true
         if (r.elseSteps.size > 1) return true
         if (r.waitMs > 0) return true
-        val hasNested = (r.branches.flatMap { it.steps } + r.elseSteps).any { it.action is Action.IfElse }
+        val hasNested = (r.branches.flatMap { it.steps } + r.elseSteps).any {
+            it.action is Action.IfElse || it.action is Action.Loop
+        }
         return hasNested
     }
 
