@@ -69,11 +69,31 @@ class MacroEditorActivity : AppCompatActivity() {
         val name: String?
     )
 
+    /** Captura de toques em andamento: após voltar ao editor, entrega os pontos. */
     private data class CaptureState(
-        val edit: RuleEdit,
-        val target: RuleEditorDialog.CaptureTarget,
-        val knownIds: Set<String>
+        val knownIds: Set<String>,
+        val onTaps: (List<Step>) -> Unit
     )
+
+    private val simpleRuleHost = object : SimpleRuleEditor.Host {
+        override fun requestTapCapture(onTaps: (List<Action.TapPoint>) -> Unit) {
+            beginTapCapture { steps ->
+                onTaps(steps.mapNotNull { it.action as? Action.TapPoint })
+            }
+        }
+
+        override fun applySimpleRule(
+            firstTap: Action.TapPoint,
+            text: String,
+            rule: Action.IfElse,
+            restart: Boolean
+        ) {
+            draftStore.add(Step(name = "1º clique", action = firstTap))
+            draftStore.add(Step(name = "Se aparece \"$text\"", action = rule))
+            // "Voltar ao começo" só recomeça de fato se a rotina não for "Uma vez".
+            if (restart) draftStore.setRepeat(RepeatPolicy.Infinite)
+        }
+    }
 
     private val container get() = (application as App).container
     private val draftStore get() = container.draftStore
@@ -132,6 +152,9 @@ class MacroEditorActivity : AppCompatActivity() {
         })
 
         findViewById<Button>(R.id.btnPickApp).setOnClickListener { showAppPicker() }
+        findViewById<Button>(R.id.btnSimpleRule).setOnClickListener {
+            SimpleRuleEditor.start(this, simpleRuleHost)
+        }
         findViewById<Button>(R.id.btnAddStep).setOnClickListener { showAddStepDialog() }
         findViewById<Button>(R.id.btnSaveMacro).setOnClickListener { saveMacro() }
         findViewById<Button>(R.id.btnStartOverlay).setOnClickListener { openOverlayPanel() }
@@ -364,12 +387,51 @@ class MacroEditorActivity : AppCompatActivity() {
             allowCapture = true,
             onCaptureRequested = { rule, name, target ->
                 apply(rule, name)
-                captureSession = CaptureState(
-                    edit = edit.copy(rule = rule, name = name),
-                    target = target,
-                    knownIds = draftStore.draft()?.steps?.map { it.id }?.toSet().orEmpty()
-                )
-                startCaptureForRule()
+                beginTapCapture { taps ->
+                    var updated = rule
+                    when (target) {
+                        is RuleEditorDialog.CaptureTarget.NewActions -> {
+                            if (taps.isNotEmpty()) {
+                                updated = target.section.replaceActions(
+                                    updated,
+                                    target.section.actions(updated) + taps
+                                )
+                            }
+                        }
+
+                        is RuleEditorDialog.CaptureTarget.MovePoint -> {
+                            val tap = taps.firstOrNull()?.action as? Action.TapPoint
+                            if (taps.size > 1) {
+                                BigDialogs.toast(this, "Usei o primeiro ponto marcado para reposicionar.")
+                            }
+                            if (tap != null) {
+                                updated = target.section.replaceActions(
+                                    updated,
+                                    target.section.actions(updated).map {
+                                        if (it.id == target.stepId) {
+                                            val current = it.action as? Action.TapPoint
+                                            if (current != null) {
+                                                it.copy(action = current.copy(xPct = tap.xPct, yPct = tap.yPct))
+                                            } else {
+                                                it
+                                            }
+                                        } else {
+                                            it
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    val reopened = edit.copy(rule = updated, name = name)
+                    // Grava já a versão com o ponto capturado: fechar o diálogo não perde nada.
+                    applyRule(reopened.stepId, updated, reopened.name)
+                    showRuleEditor(reopened)
+                    if (taps.isEmpty()) {
+                        BigDialogs.toast(this, "Nenhum ponto marcado. A regra continua como estava.")
+                    }
+                }
             },
             onChanged = { rule, name ->
                 apply(rule, name)
@@ -401,14 +463,22 @@ class MacroEditorActivity : AppCompatActivity() {
         }
     }
 
-    private fun startCaptureForRule() {
+    /** Inicia a captura real e registro quem deve receber os pontos ao voltar. */
+    private fun beginTapCapture(onTaps: (List<Step>) -> Unit) {
         if (!Settings.canDrawOverlays(this)) {
-            // Mantém a captura pendente: ao voltar do onboarding o editor
-            // reabre a regra com tudo o que já foi feito.
             BigDialogs.toast(this, "Conceda a permissão de sobreposição para marcar o ponto.")
             startActivity(Intent(this, PermissionOnboardingActivity::class.java))
             return
         }
+        captureSession = CaptureState(
+            knownIds = draftStore.draft()?.steps?.map { it.id }?.toSet().orEmpty(),
+            onTaps = onTaps
+        )
+        startTapCaptureFlow()
+    }
+
+    /** Abre o app alvo com a camada de captura de toques do OverlayService. */
+    private fun startTapCaptureFlow() {
         val pkg = draftStore.draft()?.targetPackage.orEmpty()
         val launch = if (pkg.isNotBlank()) {
             packageManager.getLaunchIntentForPackage(pkg)?.apply {
@@ -429,68 +499,25 @@ class MacroEditorActivity : AppCompatActivity() {
         super.onResume()
         if (captureSession != null) {
             // Deixa o painel gravar o rascunho antes de recolher os pontos.
-            window.decorView.postDelayed({ resumeRuleAfterCapture() }, 350)
+            window.decorView.postDelayed({ resumeAfterCapture() }, 350)
         }
     }
 
-    /** Junta os pontos marcados na tela com a regra que estava aberta. */
-    private fun resumeRuleAfterCapture() {
+    /** Recolhe os pontos marcados na tela e entrega à etapa que pediu a captura. */
+    private fun resumeAfterCapture() {
         val capture = captureSession ?: return
         captureSession = null
         if (isFinishing) return
 
         val draft = draftStore.draft()
         val added = draft?.steps.orEmpty().filter { it.id !in capture.knownIds }
-        // Os pontos novos nascem no topo; eles pertencem à regra.
+        // Os pontos novos nascem no topo; eles pertencem à captura em andamento.
         added.forEach { draftStore.remove(it.id) }
 
         val taps = added.map { step ->
             step.copy(name = step.name ?: StepDescriber.defaultName(step.action))
         }
-
-        var rule = capture.edit.rule
-        when (val target = capture.target) {
-            is RuleEditorDialog.CaptureTarget.NewActions -> {
-                if (taps.isNotEmpty()) {
-                    rule = target.section.replaceActions(
-                        rule,
-                        target.section.actions(rule) + taps
-                    )
-                }
-            }
-
-            is RuleEditorDialog.CaptureTarget.MovePoint -> {
-                val tap = taps.firstOrNull()?.action as? Action.TapPoint
-                if (taps.size > 1) {
-                    BigDialogs.toast(this, "Usei o primeiro ponto marcado para reposicionar.")
-                }
-                if (tap != null) {
-                    rule = target.section.replaceActions(
-                        rule,
-                        target.section.actions(rule).map {
-                            if (it.id == target.stepId) {
-                                val current = it.action as? Action.TapPoint
-                                if (current != null) {
-                                    it.copy(action = current.copy(xPct = tap.xPct, yPct = tap.yPct))
-                                } else {
-                                    it
-                                }
-                            } else {
-                                it
-                            }
-                        }
-                    )
-                }
-            }
-        }
-
-        val reopened = capture.edit.copy(rule = rule)
-        // Grava já a versão com o ponto capturado: fechar o diálogo não perde nada.
-        applyRule(reopened.stepId, rule, reopened.name)
-        showRuleEditor(reopened)
-        if (taps.isEmpty()) {
-            BigDialogs.toast(this, "Nenhum ponto marcado. A regra continua como estava.")
-        }
+        capture.onTaps(taps)
     }
 
     // ------------------------------------------------------------ adicionar
@@ -500,6 +527,10 @@ class MacroEditorActivity : AppCompatActivity() {
             this,
             "O que a rotina deve fazer?",
             listOf(
+                BigDialogs.Choice(
+                    "Montar regra simples",
+                    "Clique → se aparece → senão (3 passos)"
+                ) { SimpleRuleEditor.start(this, simpleRuleHost) },
                 BigDialogs.Choice("Tocar na tela", "Marque um ponto no aplicativo") { addTapPointStep() },
                 BigDialogs.Choice("Tocar em um texto", "Ex.: botão \"Aceitar\"") {
                     ActionPicker.promptTapNode(this) { addNewAction(it) }
