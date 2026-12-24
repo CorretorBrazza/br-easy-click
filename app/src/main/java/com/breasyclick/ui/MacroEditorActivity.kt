@@ -546,7 +546,7 @@ class MacroEditorActivity : AppCompatActivity() {
         when (val scope = capture.scope) {
             is CaptureScope.LoopBody -> {
                 val updated = scope.loop.copy(body = scope.loop.body + taps)
-                val exists = StepTree.pathOf(draft, scope.stepId) != null
+                val exists = StepTree.pathOf(draft?.steps.orEmpty(), scope.stepId) != null
                 val step = Step(id = scope.stepId, name = StepDescriber.defaultName(updated), action = updated)
                 if (exists) draftStore.update(scope.stepId) { step } else draftStore.add(step)
                 if (taps.isEmpty()) {
